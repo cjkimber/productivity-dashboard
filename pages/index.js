@@ -1487,10 +1487,8 @@ export default function App() {
     <div style={{maxWidth:600,margin:'0 auto',padding:'0 0 4rem',minHeight:'100vh'}}>
       <div style={{padding:'1.5rem 1.25rem 0',marginBottom:'1.25rem'}}>
         <div style={{fontSize:12,fontWeight:700,letterSpacing:'0.14em',textTransform:'uppercase',color:TH.text,marginBottom:4}}>Personal dashboard</div>
-        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-end',gap:10}}>
-          <div style={{fontSize:44,fontWeight:700,fontFamily:TH.heading,color:TH.text,letterSpacing:'-0.02em',lineHeight:1}}>Chris</div>
-          <span style={{background:TH.yellow,border:`3px solid ${TH.border}`,boxShadow:TH.shadowXs,borderRadius:10,padding:'5px 10px',fontWeight:700,fontSize:13}}>Gym</span>
-        </div></div>
+        <div style={{fontSize:44,fontWeight:700,fontFamily:TH.heading,color:TH.text,letterSpacing:'-0.02em',lineHeight:1}}>Chris</div>
+      </div>
       <div style={{padding:'0 1.25rem'}}>
         <GymSection />
       </div></div>
