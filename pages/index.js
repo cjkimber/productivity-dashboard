@@ -201,7 +201,7 @@ function CalendarGrid({ year,month,getCellStyle,onDayClick }) {
 }
 
 // ─── GYM CALENDAR ───────────────────────────────────────────────────────────
-function GymCalendar({ year,month,externalLogs }) {
+function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
   const [data,setData] = useState([]);
   const [logs,setLogs] = useState([]);
   const [modal,setModal] = useState(null);
@@ -232,6 +232,7 @@ function GymCalendar({ year,month,externalLogs }) {
       fetch(`/api/workouts?year=${nextYear}&month=${nextMonth0+1}`).then(r=>r.json()),
     ]).then(([cur,prev,next]) => setData([...prev,...cur,...next]));
     fetch('/api/exercise-log').then(r=>r.json()).then(setLogs);
+    if (onLogsChanged) onLogsChanged();
   }
 
   async function save() {
@@ -258,7 +259,7 @@ function GymCalendar({ year,month,externalLogs }) {
     if (!editSession) return;
     await fetch('/api/exercise-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...editSession,noData:false})});
     setDetailModal(null); setEditSession(null); setEditing(false);
-    fetch('/api/exercise-log').then(r=>r.json()).then(setLogs);
+    refreshData();
   }
   async function removeSession() {
     if (!detailModal) return;
@@ -276,11 +277,12 @@ function GymCalendar({ year,month,externalLogs }) {
   function openTypePicker(dateStr, slot, defaultType) {
     setForm({type:defaultType}); setModalSlot(slot); setModal(dateStr); setSummaryModal(null); setMoveMode(false); setMoveDate('');
   }
-  function openDetailForSlot(dateStr, slot) {
+  function openDetailForSlot(dateStr, slot, edit) {
     const log = logByDate[dateStr]?.[slot];
     if (!log) return;
     setEditSession(JSON.parse(JSON.stringify(log))); setDetailSlot(slot); setDetailModal(dateStr);
     setSummaryModal(null); setMoveMode(false); setMoveDate('');
+    if (edit) startEditing(); else setEditing(false);
   }
   function updateEditSet(exIdx,setIdx,field,value) { setEditSession(prev => ({...prev,exercises:prev.exercises.map((ex,i) => i!==exIdx?ex:{...ex,sets:ex.sets.map((s,j) => j!==setIdx?s:{...s,[field]:value})})})); }
   function addEditSet(exIdx) { setEditSession(prev => ({...prev,exercises:prev.exercises.map((ex,i) => i!==exIdx?ex:{...ex,sets:[...ex.sets,{weight:'',reps:''}]})})); }
@@ -358,7 +360,10 @@ function GymCalendar({ year,month,externalLogs }) {
               {!isRowingType && !isXTType && (log.exercises||[]).filter(ex => (ex.sets||[]).some(s=>s.reps||s.weight)).length>0 && (
                 <div style={{ fontSize:12,color:TH.textMuted,marginBottom:8 }}>{(log.exercises||[]).filter(ex => (ex.sets||[]).some(s=>s.reps||s.weight)).length} exercise(s) logged</div>
               )}
-              <Btn onClick={() => openDetailForSlot(summaryModal, slot)} style={{ padding:'8px',fontSize:13 }}>View / edit session</Btn>
+              <div style={{ display:'flex',gap:8 }}>
+                <Btn onClick={() => openDetailForSlot(summaryModal, slot, false)} variant="secondary" style={{ flex:1,padding:'8px',fontSize:13 }}>View</Btn>
+                <Btn onClick={() => openDetailForSlot(summaryModal, slot, true)} style={{ flex:1,padding:'8px',fontSize:13 }}>Edit</Btn>
+              </div>
             </>)}
           </div>);
         })}
@@ -1454,7 +1459,7 @@ function GymSection() {
       <button onClick={prevMonth} style={{background:TH.card,border:`2px solid ${TH.border}`,borderRadius:10,padding:'8px 16px',fontSize:18,fontWeight:700,color:TH.text,cursor:'pointer',boxShadow:TH.shadowXs}}>&#8249;</button>
       <span style={{fontWeight:700,fontSize:20,fontFamily:TH.heading,color:TH.text}}>{monthLabel}</span>
       <button onClick={nextMonth} style={{background:TH.card,border:`2px solid ${TH.border}`,borderRadius:10,padding:'8px 16px',fontSize:18,fontWeight:700,color:TH.text,cursor:'pointer',boxShadow:TH.shadowXs}}>&#8250;</button></div>)}
-    {tab==='calendar'&&<GymCalendar year={year} month={month} externalLogs={logs} />}
+    {tab==='calendar'&&<GymCalendar year={year} month={month} externalLogs={logs} onLogsChanged={fetchLogs} />}
     {tab==='log'&&<GymLog onSessionSaved={fetchLogs} />}
     {tab==='history'&&<ExerciseHistory />}
     {tab==='weight'&&<WeightTab year={year} month={month} />}
