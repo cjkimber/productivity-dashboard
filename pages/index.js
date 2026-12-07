@@ -1485,11 +1485,7 @@ export default function App() {
       ::placeholder{color:#8A85A0;}
     `}</style>
     <div style={{maxWidth:600,margin:'0 auto',padding:'0 0 4rem',minHeight:'100vh'}}>
-      <div style={{padding:'1.5rem 1.25rem 0',marginBottom:'1.25rem'}}>
-        <div style={{fontSize:12,fontWeight:700,letterSpacing:'0.14em',textTransform:'uppercase',color:TH.text,marginBottom:4}}>Personal dashboard</div>
-        <div style={{fontSize:44,fontWeight:700,fontFamily:TH.heading,color:TH.text,letterSpacing:'-0.02em',lineHeight:1}}>Chris</div>
-      </div>
-      <div style={{padding:'0 1.25rem'}}>
+      <div style={{padding:'1.5rem 1.25rem 0'}}>
         <GymSection />
       </div></div>
   </>);
