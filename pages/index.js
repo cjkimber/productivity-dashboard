@@ -491,6 +491,19 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
 }
 
 // ─── GYM LOG ────────────────────────────────────────────────────────────────
+// True if at least one set of the exercise has a weight or reps entered.
+function exerciseHasData(ex) { return (ex.sets||[]).some(s => (s.weight && s.weight!=='') || (s.reps && s.reps!=='')); }
+// Sorts an inactive list so the most recently done exercise is at the top.
+// "Last done" is worked out from the exercise log (latest session for this
+// workout type where the exercise had data). Never-done exercises go last.
+function sortInactiveByLastDone(list,logs,type) {
+  const last = {};
+  (logs||[]).forEach(l => {
+    if(l.workoutType!==type || l.noData) return;
+    (l.exercises||[]).forEach(ex => { if(!exerciseHasData(ex)) return; if(!last[ex.name] || l.date>last[ex.name]) last[ex.name]=l.date; });
+  });
+  return (list||[]).map(i => ({...i,lastDone:last[i.exercise]||null})).sort((a,b) => (b.lastDone||'').localeCompare(a.lastDone||''));
+}
 function GymLog({ onSessionSaved }) {
   const [workouts,setWorkouts] = useState([]); const [logged,setLogged] = useState([]); const [drafts,setDrafts] = useState([]);
   const [session,setSession] = useState(null); const [inactive,setInactive] = useState({}); const [exerciseOrder,setExerciseOrder] = useState({});
@@ -527,8 +540,32 @@ function GymLog({ onSessionSaved }) {
     const activeExercises = orderedList.filter(ex => !inactiveNames.includes(ex));
     setSession({date:workout.date,workoutType:workout.type,workoutLabel:wt?.label||workout.type,sessionSlot:slot,am:false,exercises:activeExercises.map(name=>({name,sets:[{weight:'',reps:''},{weight:'',reps:''},{weight:'',reps:''}]}))});
   }
+  // After a weights session is completed: exercises done this session stay
+  // active for next time; exercises shown but not done move to Inactive.
+  // Any done exercise that was sitting in Inactive is taken out of it.
+  // Skipped if a later session of the same type is already logged (so logging
+  // an old backlog session doesn't overwrite the current rotation), or if
+  // nothing at all was logged (safety — never empties the whole list).
+  async function rotateExercises(sessionData) {
+    const type = sessionData.workoutType;
+    if (type==='R' || type==='XT') return;
+    const newerExists = logged.some(l => l.workoutType===type && !l.noData && l.date>sessionData.date);
+    if (newerExists) return;
+    const exs = sessionData.exercises||[];
+    const doneNames = exs.filter(exerciseHasData).map(e => e.name);
+    if (doneNames.length===0) return;
+    const skipped = exs.filter(ex => !exerciseHasData(ex)).map(e => e.name);
+    const current = inactive[type]||[];
+    const toAdd = skipped.filter(n => !current.some(i => i.exercise===n));
+    const toRemove = current.filter(i => !i.deleted && doneNames.includes(i.exercise));
+    await Promise.all([
+      ...toAdd.map(exercise => fetch('/api/inactive-exercises',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart:type,exercise})})),
+      ...toRemove.map(i => fetch('/api/inactive-exercises',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:i._id})})),
+    ]);
+  }
   async function saveSession(sessionData,complete) {
     if(complete){
+      await rotateExercises(sessionData);
       await fetch('/api/exercise-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...sessionData,noData:false})});
       await fetch('/api/exercise-draft',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:sessionData.date,sessionSlot:sessionData.sessionSlot||'primary'})});
       setSession(null); loadAll(); if(onSessionSaved) onSessionSaved();
@@ -602,7 +639,7 @@ function GymLog({ onSessionSaved }) {
     {showInactive && inactiveBodyPart && (<Modal title={`Inactive — ${WORKOUT_TYPES.find(w=>w.key===inactiveBodyPart)?.label}`} onClose={() => setShowInactive(false)}>
       <div style={{ display:'flex',flexDirection:'column',gap:8 }}>
         {(inactive[inactiveBodyPart]||[]).length===0 && <div style={{ color:TH.textMuted,fontSize:13 }}>No inactive exercises</div>}
-        {(inactive[inactiveBodyPart]||[]).map(ex => {
+        {sortInactiveByLastDone(inactive[inactiveBodyPart],logged,inactiveBodyPart).map(ex => {
           const isCustom = (customExercises[inactiveBodyPart]||[]).some(c => c.exercise===ex.exercise);
           const customDoc = isCustom ? (customExercises[inactiveBodyPart]||[]).find(c => c.exercise===ex.exercise) : null;
           return (<div key={ex._id} style={{ display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',background:TH.cardAlt,borderRadius:8 }}>
@@ -726,7 +763,8 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   function getSessionData() { return {date:session.date,workoutType:session.workoutType,workoutLabel:session.workoutLabel,sessionSlot:session.sessionSlot||'primary',am,exercises:isCardioType?[]:exercises,rowingType:isRowingType?rowingType:null,rowingValue:isRowingType?rowingValue:null,xtDuration:isXTType?xtDuration:null,xtCalories:isXTType?xtCalories:null,sessionNotes}; }
   // Permanently-deleted default exercises stay in the database (so the block
   // holds) but are filtered out of what Chris actually sees here.
-  const inactiveList = (inactive[session.workoutType]||[]).filter(item => !item.deleted);
+  // Sorted so the most recently done exercise is at the top.
+  const inactiveList = sortInactiveByLastDone((inactive[session.workoutType]||[]).filter(item => !item.deleted),allLogs,session.workoutType);
 
   return (<div>
     <div style={{ display:'flex',alignItems:'center',gap:10,marginBottom:'1.25rem' }}>
@@ -784,7 +822,10 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
               </div>
             ) : (
               <div style={{ display:'flex',justifyContent:'space-between',alignItems:'center',gap:8 }}>
-                <span style={{ fontSize:13,color:TH.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',minWidth:0 }}>{item.exercise}</span>
+                <div style={{ minWidth:0 }}>
+                  <div style={{ fontSize:13,color:TH.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap' }}>{item.exercise}</div>
+                  <div style={{ fontSize:10,color:TH.textMuted,marginTop:2 }}>{item.lastDone?`Last done ${shortDate(item.lastDone)}`:'Not done yet'}</div>
+                </div>
                 <div style={{ display:'flex',gap:6,flexShrink:0 }}>
                   <button onClick={() => startRename(item)} style={{ fontSize:11,color:TH.textMuted,background:'none',border:`2px solid ${TH.border}`,borderRadius:6,padding:'4px 8px',cursor:'pointer',fontFamily:'inherit' }}>Rename</button>
                   <button onClick={() => addBackFromInactive(item)} style={{ fontSize:12,color:TH.cyan,background:'none',border:`2px solid ${TH.border}`,borderRadius:6,padding:'4px 10px',cursor:'pointer',fontFamily:'inherit' }}>Add back</button>
