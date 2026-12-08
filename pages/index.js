@@ -527,45 +527,52 @@ function GymLog({ onSessionSaved }) {
     await fetch('/api/exercise-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:workout.date,workoutType:workout.type,sessionSlot:slot,noData:true,exercises:[]})});
     loadAll();
   }
-  function openSession(workout) {
-    const slot = workout.slot||slotForType(workout.type);
-    const draft = drafts.find(d => d.date===workout.date && (d.sessionSlot||'primary')===slot);
-    if (draft) { setSession(draft); return; }
-    const wt = WORKOUT_TYPES.find(w => w.key===workout.type);
-    const inactiveList = inactive[workout.type]||[]; const inactiveNames = inactiveList.map(i => i.exercise);
-    const savedOrder = exerciseOrder[workout.type]; const defaultList = DEFAULT_EXERCISES[workout.type]||[];
-    const customList = (customExercises[workout.type]||[]).map(c => c.exercise);
-    const allExercises = [...defaultList, ...customList.filter(e => !defaultList.includes(e))];
-    let orderedList; if(savedOrder){const extras=allExercises.filter(ex=>!savedOrder.includes(ex));orderedList=[...savedOrder,...extras];}else{orderedList=allExercises;}
-    const activeExercises = orderedList.filter(ex => !inactiveNames.includes(ex));
-    setSession({date:workout.date,workoutType:workout.type,workoutLabel:wt?.label||workout.type,sessionSlot:slot,am:false,exercises:activeExercises.map(name=>({name,sets:[{weight:'',reps:''},{weight:'',reps:''},{weight:'',reps:''}]}))});
-  }
-  // After a weights session is completed: exercises done this session stay
-  // active for next time; exercises shown but not done move to Inactive.
-  // Any done exercise that was sitting in Inactive is taken out of it.
-  // Skipped if a later session of the same type is already logged (so logging
-  // an old backlog session doesn't overwrite the current rotation), or if
-  // nothing at all was logged (safety — never empties the whole list).
-  async function rotateExercises(sessionData) {
-    const type = sessionData.workoutType;
-    if (type==='R' || type==='XT') return;
-    const newerExists = logged.some(l => l.workoutType===type && !l.noData && l.date>sessionData.date);
-    if (newerExists) return;
-    const exs = sessionData.exercises||[];
-    const doneNames = exs.filter(exerciseHasData).map(e => e.name);
-    if (doneNames.length===0) return;
-    const skipped = exs.filter(ex => !exerciseHasData(ex)).map(e => e.name);
+  // Opening a weights session builds the exercise list from your LAST logged
+  // session of the same type: exercises you did then are active; everything
+  // else (not done last time) goes into Inactive. Any done exercise sitting in
+  // Inactive is taken out. This runs on open, so it also works for sessions
+  // logged before this feature existed, and for sessions edited afterwards.
+  // If there's no previous session with data, nothing is moved.
+  async function syncInactiveFromLastSession(type,excludeDate,allExercises) {
     const current = inactive[type]||[];
-    const toAdd = skipped.filter(n => !current.some(i => i.exercise===n));
+    const lastLog = logged
+      .filter(l => l.workoutType===type && !l.noData && l.date!==excludeDate && (l.exercises||[]).some(exerciseHasData))
+      .sort((a,b) => b.date.localeCompare(a.date))[0];
+    if (!lastLog) return { inactiveNames: current.map(i => i.exercise), doneNames: null };
+    const doneNames = lastLog.exercises.filter(exerciseHasData).map(e => e.name);
+    const toAdd = allExercises.filter(n => !doneNames.includes(n) && !current.some(i => i.exercise===n));
     const toRemove = current.filter(i => !i.deleted && doneNames.includes(i.exercise));
     await Promise.all([
       ...toAdd.map(exercise => fetch('/api/inactive-exercises',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart:type,exercise})})),
       ...toRemove.map(i => fetch('/api/inactive-exercises',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:i._id})})),
     ]);
+    const removedIds = new Set(toRemove.map(i => String(i._id)));
+    const inactiveNames = [...current.filter(i => !removedIds.has(String(i._id))).map(i => i.exercise), ...toAdd];
+    return { inactiveNames, doneNames };
+  }
+  async function openSession(workout) {
+    const slot = workout.slot||slotForType(workout.type);
+    const draft = drafts.find(d => d.date===workout.date && (d.sessionSlot||'primary')===slot);
+    // Resume a draft only if something was actually entered in it; an empty
+    // draft is rebuilt so it picks up the latest exercise rotation.
+    const draftHasContent = draft && ((draft.exercises||[]).some(exerciseHasData) || draft.sessionNotes || draft.am || draft.xtDuration || draft.xtCalories);
+    if (draftHasContent) { setSession(draft); return; }
+    const wt = WORKOUT_TYPES.find(w => w.key===workout.type);
+    const savedOrder = exerciseOrder[workout.type]; const defaultList = DEFAULT_EXERCISES[workout.type]||[];
+    const customList = (customExercises[workout.type]||[]).map(c => c.exercise);
+    const allExercises = [...defaultList, ...customList.filter(e => !defaultList.includes(e))];
+    let orderedList; if(savedOrder){const extras=allExercises.filter(ex=>!savedOrder.includes(ex));orderedList=[...savedOrder,...extras];}else{orderedList=allExercises;}
+    const isCardio = workout.type==='R' || workout.type==='XT';
+    let inactiveNames = (inactive[workout.type]||[]).map(i => i.exercise); let doneNames = null;
+    if (!isCardio) ({ inactiveNames, doneNames } = await syncInactiveFromLastSession(workout.type,workout.date,allExercises));
+    let activeExercises = orderedList.filter(ex => !inactiveNames.includes(ex));
+    // Safety: include anything done last time that isn't in the known list.
+    if (doneNames) doneNames.forEach(n => { if(!activeExercises.includes(n) && !inactiveNames.includes(n)) activeExercises.push(n); });
+    await loadAll();
+    setSession({date:workout.date,workoutType:workout.type,workoutLabel:wt?.label||workout.type,sessionSlot:slot,am:false,exercises:activeExercises.map(name=>({name,sets:[{weight:'',reps:''},{weight:'',reps:''},{weight:'',reps:''}]}))});
   }
   async function saveSession(sessionData,complete) {
     if(complete){
-      await rotateExercises(sessionData);
       await fetch('/api/exercise-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...sessionData,noData:false})});
       await fetch('/api/exercise-draft',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:sessionData.date,sessionSlot:sessionData.sessionSlot||'primary'})});
       setSession(null); loadAll(); if(onSessionSaved) onSessionSaved();
