@@ -167,6 +167,15 @@ function NoteEditor({ name,value,onChange }) {
   return (<textarea value={value||''} onChange={e => onChange(e.target.value)} aria-label={`Note for ${name}`} placeholder="Note for this exercise" rows={2} autoFocus
     style={{ display:'block',width:'100%',boxSizing:'border-box',padding:'9px 10px',marginBottom:10,borderRadius:10,border:`2px solid ${TH.border}`,background:TH.input,color:TH.text,fontSize:16,lineHeight:1.4,fontFamily:'inherit',resize:'vertical' }} />);
 }
+// View mode: the note stays hidden behind a button until tapped.
+function NoteReveal({ name,note }) {
+  const [open,setOpen] = useState(false);
+  return (<div style={{ marginTop:8 }}>
+    <button onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label={`${open?'Hide':'View'} note for ${name}`} style={{ display:'inline-flex',alignItems:'center',gap:6,minHeight:36,padding:'6px 12px',borderRadius:8,border:`2px solid ${TH.border}`,background:TH.pink,color:TH.text,fontSize:13,fontWeight:700,fontFamily:'inherit',cursor:'pointer',boxShadow:open?'none':'2px 2px 0 #111111' }}>
+      <NoteIcon size={16} />{open?'Hide note':'View note'}</button>
+    {open && <div style={{ marginTop:8,padding:'9px 10px',background:'#fff',borderRadius:8,border:`2px solid ${TH.border}`,fontSize:14,lineHeight:1.4,color:TH.text,whiteSpace:'pre-wrap',overflowWrap:'anywhere' }}>{note}</div>}
+  </div>);
+}
 // notes: [{date,note}] newest first
 function PastNotes({ notes,sessionDate }) {
   const [open,setOpen] = useState(false);
@@ -465,7 +474,7 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
               return (<div key={exIdx} style={{ padding:'8px 0',borderBottom:`2px solid ${TH.borderSoft}` }}>
                 <div style={{ fontWeight:600,fontSize:13,color:TH.text,marginBottom:5 }}>{ex.name}</div>
                 <div style={{ display:'flex',flexWrap:'wrap',gap:6 }}>{filledSets.map((s,i) => <span key={i} style={{ background:TH.cardAlt,borderRadius:6,padding:'4px 10px',fontSize:12,color:TH.textSec,border:`2px solid ${TH.border}` }}>{s.reps} x {s.weight}kg</span>)}</div>
-                {hasNote(ex) && <div style={{ display:'flex',gap:6,marginTop:6,fontSize:13,color:TH.textSec }}><NoteIcon size={15} /><span style={{ whiteSpace:'pre-wrap',overflowWrap:'anywhere',minWidth:0 }}>{ex.note}</span></div>}
+                {hasNote(ex) && <NoteReveal name={ex.name} note={ex.note} />}
               </div>);
             })}
             {editSession.sessionNotes && (<div style={{ padding:'8px 0',borderTop:`2px solid ${TH.borderSoft}`,marginTop:2 }}>
