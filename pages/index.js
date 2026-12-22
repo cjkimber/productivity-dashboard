@@ -147,6 +147,48 @@ const inputStyle = {
   boxShadow:TH.glow,width:'100%',minWidth:0,boxSizing:'border-box',
 };
 
+// ─── EXERCISE NOTES ─────────────────────────────────────────────────────────
+// A note is stored on the exercise itself (exercise.note) inside the session, so
+// it saves, drafts, moves and deletes along with that session's sets.
+// Notes up to RECENT_NOTE_DAYS old get the bold strip ("last week", with slack
+// for a session that slips a few days); older ones get the faint link.
+const RECENT_NOTE_DAYS = 10;
+function hasNote(ex) { return !!(ex && ex.note && ex.note.trim()); }
+function daysBetween(from,to) { return Math.round((Date.parse(to)-Date.parse(from))/86400000); }
+function NoteIcon({ size=18 }) {
+  return (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display:'block',flexShrink:0 }}>
+    <path d="M5 3h14v12l-6 6H5z" /><path d="M13 21v-6h6" /><path d="M9 8h6M9 12h3" /></svg>);
+}
+function NoteButton({ name,filled,open,onClick }) {
+  return (<button onClick={onClick} aria-label={`${filled?'Edit':'Add'} note for ${name}`} aria-expanded={open}
+    style={{ width:36,height:36,flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',padding:0,borderRadius:8,border:`2px solid ${TH.border}`,background:filled?TH.pink:'#fff',color:TH.text,cursor:'pointer',boxShadow:open?'none':'2px 2px 0 #111111' }}><NoteIcon /></button>);
+}
+function NoteEditor({ name,value,onChange }) {
+  return (<textarea value={value||''} onChange={e => onChange(e.target.value)} aria-label={`Note for ${name}`} placeholder="Note for this exercise" rows={2} autoFocus
+    style={{ display:'block',width:'100%',boxSizing:'border-box',padding:'9px 10px',marginBottom:10,borderRadius:10,border:`2px solid ${TH.border}`,background:TH.input,color:TH.text,fontSize:16,lineHeight:1.4,fontFamily:'inherit',resize:'vertical' }} />);
+}
+// notes: [{date,note}] newest first
+function PastNotes({ notes,sessionDate }) {
+  const [open,setOpen] = useState(false);
+  if (!notes || notes.length===0) return null;
+  const recent = daysBetween(notes[0].date,sessionDate)<=RECENT_NOTE_DAYS;
+  const older = notes.length-1;
+  return (<div style={{ marginBottom:10 }}>
+    {recent ? (
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} style={{ display:'flex',alignItems:'center',gap:8,width:'100%',padding:'9px 10px',borderRadius:8,border:`2px solid ${TH.border}`,background:TH.yellow,color:TH.text,fontSize:13,fontWeight:700,fontFamily:'inherit',cursor:'pointer',textAlign:'left' }}>
+        <NoteIcon /><span style={{ flex:1 }}>Note from {shortDate(notes[0].date)}{older>0?` (+${older} older)`:''}</span><span>{open?'Hide':'View'}</span></button>
+    ) : (
+      <button onClick={() => setOpen(o => !o)} aria-expanded={open} style={{ display:'flex',alignItems:'center',gap:6,padding:'6px 0',border:'none',background:'none',color:TH.textMuted,fontSize:12,fontWeight:500,fontFamily:'inherit',cursor:'pointer' }}>
+        <NoteIcon size={14} />{open?'Hide':'View'} {notes.length===1?'older note':`${notes.length} older notes`}</button>
+    )}
+    {open && (<div style={{ marginTop:6,padding:'2px 10px',background:TH.cardAlt,borderRadius:8,border:`2px solid ${recent?TH.border:TH.borderSoft}` }}>
+      {notes.map((n,i) => (<div key={n.date} style={{ padding:'7px 0',borderTop:i?`2px solid ${TH.borderSoft}`:'none' }}>
+        <div style={{ fontSize:11,color:TH.textMuted,marginBottom:2 }}>{fmtDate(n.date)}</div>
+        <div style={{ fontSize:14,color:TH.text,whiteSpace:'pre-wrap',overflowWrap:'anywhere' }}>{n.note}</div></div>))}
+    </div>)}
+  </div>);
+}
+
 // ─── CALENDAR GRID — supports trophy overlay ─────────────────────────────────
 function CalendarGrid({ year,month,getCellStyle,onDayClick }) {
   const [today,setToday] = useState('');
@@ -212,6 +254,7 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
   const [form,setForm] = useState({ type:'L' });
   const [editSession,setEditSession] = useState(null);
   const [editing,setEditing] = useState(false);
+  const [openNotes,setOpenNotes] = useState({}); // exercise index -> note box open (edit mode)
   const [moveMode,setMoveMode] = useState(false);
   const [moveDate,setMoveDate] = useState('');
 
@@ -286,7 +329,8 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
   }
   function updateEditSet(exIdx,setIdx,field,value) { setEditSession(prev => ({...prev,exercises:prev.exercises.map((ex,i) => i!==exIdx?ex:{...ex,sets:ex.sets.map((s,j) => j!==setIdx?s:{...s,[field]:value})})})); }
   function addEditSet(exIdx) { setEditSession(prev => ({...prev,exercises:prev.exercises.map((ex,i) => i!==exIdx?ex:{...ex,sets:[...ex.sets,{weight:'',reps:''}]})})); }
-  function startEditing() { setEditSession(prev => ({...prev,exercises:(prev.exercises||[]).map(ex => ({...ex,sets:(!ex.sets||ex.sets.length<3)?[...(ex.sets||[]),...Array.from({length:3-(ex.sets||[]).length},()=>({weight:'',reps:''}))]:ex.sets}))})); setEditing(true); }
+  function updateEditNote(exIdx,note) { setEditSession(prev => ({...prev,exercises:prev.exercises.map((ex,i) => i!==exIdx?ex:{...ex,note})})); }
+  function startEditing() { setOpenNotes({}); setEditSession(prev => ({...prev,exercises:(prev.exercises||[]).map(ex => ({...ex,sets:(!ex.sets||ex.sets.length<3)?[...(ex.sets||[]),...Array.from({length:3-(ex.sets||[]).length},()=>({weight:'',reps:''}))]:ex.sets}))})); setEditing(true); }
   function closeModal() { setModal(null); setModalSlot(null); setMoveMode(false); setMoveDate(''); }
   function closeSummaryModal() { setSummaryModal(null); }
   function closeDetailModal() { setDetailModal(null); setEditSession(null); setEditing(false); setMoveMode(false); setMoveDate(''); }
@@ -417,10 +461,11 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
             {isRowingType && <div style={{ fontSize:14,color:TH.textSec,padding:'6px 0' }}>{editSession.am ? '🏅 AM session' : 'No AM data'}</div>}
             {isXTType && <div style={{ fontSize:14,color:TH.textSec,padding:'6px 0' }}>{editSession.xtDuration?`${editSession.xtDuration} min`:'No duration logged'}{editSession.xtCalories?` • ${editSession.xtCalories} kcal`:''}</div>}
             {!isRowingType && !isXTType && (editSession.exercises||[]).map((ex,exIdx) => {
-              const filledSets = ex.sets.filter(s=>s.reps||s.weight); if(filledSets.length===0) return null;
+              const filledSets = (ex.sets||[]).filter(s=>s.reps||s.weight); if(filledSets.length===0 && !hasNote(ex)) return null;
               return (<div key={exIdx} style={{ padding:'8px 0',borderBottom:`2px solid ${TH.borderSoft}` }}>
                 <div style={{ fontWeight:600,fontSize:13,color:TH.text,marginBottom:5 }}>{ex.name}</div>
                 <div style={{ display:'flex',flexWrap:'wrap',gap:6 }}>{filledSets.map((s,i) => <span key={i} style={{ background:TH.cardAlt,borderRadius:6,padding:'4px 10px',fontSize:12,color:TH.textSec,border:`2px solid ${TH.border}` }}>{s.reps} x {s.weight}kg</span>)}</div>
+                {hasNote(ex) && <div style={{ display:'flex',gap:6,marginTop:6,fontSize:13,color:TH.textSec }}><NoteIcon size={15} /><span style={{ whiteSpace:'pre-wrap',overflowWrap:'anywhere',minWidth:0 }}>{ex.note}</span></div>}
               </div>);
             })}
             {editSession.sessionNotes && (<div style={{ padding:'8px 0',borderTop:`2px solid ${TH.borderSoft}`,marginTop:2 }}>
@@ -460,7 +505,10 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
               </div>
             )}
             {!isRowingType && !isXTType && (editSession.exercises||[]).map((ex,exIdx) => (<div key={exIdx} style={{ padding:'8px 0',borderBottom:`2px solid ${TH.borderSoft}` }}>
-              <div style={{ fontWeight:600,fontSize:13,color:TH.text,marginBottom:6 }}>{ex.name}</div>
+              <div style={{ display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:8 }}>
+                <span style={{ fontWeight:600,fontSize:13,color:TH.text,minWidth:0 }}>{ex.name}</span>
+                <NoteButton name={ex.name} filled={hasNote(ex)} open={!!openNotes[exIdx]} onClick={() => setOpenNotes(o => ({...o,[exIdx]:!o[exIdx]}))} /></div>
+              {openNotes[exIdx] && <NoteEditor name={ex.name} value={ex.note} onChange={v => updateEditNote(exIdx,v)} />}
               {ex.sets.map((set,setIdx) => (<div key={setIdx} style={{ display:'flex',alignItems:'center',gap:6,marginBottom:5 }}>
                 <span style={{ fontSize:11,color:TH.textMuted,width:22,flexShrink:0 }}>S{setIdx+1}</span>
                 <input type="number" value={set.weight} onChange={e => updateEditSet(exIdx,setIdx,'weight',e.target.value)} style={{ width:52,padding:'5px 4px',borderRadius:8,border:`2px solid ${TH.borderMed}`,background:TH.input,color:TH.text,fontSize:13,textAlign:'center',fontFamily:'inherit',boxShadow:TH.glow }} />
@@ -555,7 +603,7 @@ function GymLog({ onSessionSaved }) {
     const draft = drafts.find(d => d.date===workout.date && (d.sessionSlot||'primary')===slot);
     // Resume a draft only if something was actually entered in it; an empty
     // draft is rebuilt so it picks up the latest exercise rotation.
-    const draftHasContent = draft && ((draft.exercises||[]).some(exerciseHasData) || draft.sessionNotes || draft.am || draft.xtDuration || draft.xtCalories);
+    const draftHasContent = draft && ((draft.exercises||[]).some(ex => exerciseHasData(ex) || hasNote(ex)) || draft.sessionNotes || draft.am || draft.xtDuration || draft.xtCalories);
     if (draftHasContent) { setSession(draft); return; }
     const wt = WORKOUT_TYPES.find(w => w.key===workout.type);
     const savedOrder = exerciseOrder[workout.type]; const defaultList = DEFAULT_EXERCISES[workout.type]||[];
@@ -670,6 +718,8 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   const [renamingId,setRenamingId] = useState(null);
   const [renameValue,setRenameValue] = useState('');
   const [previousData,setPreviousData] = useState({});
+  const [pastNotes,setPastNotes] = useState({}); // exercise name -> [{date,note}] newest first
+  const [openNotes,setOpenNotes] = useState({}); // exercise name -> note box open
   const [showAddExercise,setShowAddExercise] = useState(false);
   const [newExerciseName,setNewExerciseName] = useState('');
   const [addingExercise,setAddingExercise] = useState(false);
@@ -696,6 +746,11 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
       });
     });
     setPreviousData(prevMap);
+    const notesMap = {};
+    sameBPLogs.filter(l => l.date<session.date).forEach(log => {
+      (log.exercises||[]).forEach(ex => { if(hasNote(ex)) (notesMap[ex.name] = notesMap[ex.name]||[]).push({ date:log.date,note:ex.note.trim() }); });
+    });
+    setPastNotes(notesMap);
   }, [allLogs,session.workoutType,session.date]);
 
   const isFirstRender = useRef(true);
@@ -713,6 +768,7 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   }
 
   function updateSet(exIdx,setIdx,field,value) { setExercises(prev => prev.map((ex,i) => i!==exIdx?ex:{...ex,sets:ex.sets.map((s,j) => j!==setIdx?s:{...s,[field]:value})})); }
+  function updateNote(exIdx,note) { setExercises(prev => prev.map((ex,i) => i!==exIdx?ex:{...ex,note})); }
   function addSet(exIdx) { setExercises(prev => prev.map((ex,i) => i!==exIdx?ex:{...ex,sets:[...ex.sets,{weight:'',reps:''}]})); }
   function removeSet(exIdx,setIdx) { setExercises(prev => prev.map((ex,i) => i!==exIdx?ex:{...ex,sets:ex.sets.filter((_,j) => j!==setIdx)})); }
 
@@ -851,8 +907,11 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
               <div style={{ display:'flex',flexDirection:'column',gap:2,flexShrink:0 }}>
                 <button onClick={() => moveExercise(exIdx,-1)} disabled={exIdx===0} style={{ background:TH.cardAlt,border:`2px solid ${TH.border}`,borderRadius:4,padding:'4px 8px',fontSize:14,color:exIdx===0?TH.textMuted:TH.textSec,cursor:exIdx===0?'default':'pointer',lineHeight:'1' }}>▲</button>
                 <button onClick={() => moveExercise(exIdx,1)} disabled={exIdx===exercises.length-1} style={{ background:TH.cardAlt,border:`2px solid ${TH.border}`,borderRadius:4,padding:'4px 8px',fontSize:14,color:exIdx===exercises.length-1?TH.textMuted:TH.textSec,cursor:exIdx===exercises.length-1?'default':'pointer',lineHeight:'1' }}>▼</button></div>
-              <span style={{ fontWeight:600,fontSize:14,color:TH.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',minWidth:0 }}>{ex.name}</span></div>
+              <span style={{ fontWeight:600,fontSize:14,lineHeight:1.25,color:TH.text,overflowWrap:'anywhere',minWidth:0 }}>{ex.name}</span></div>
+            <NoteButton name={ex.name} filled={hasNote(ex)} open={!!openNotes[ex.name]} onClick={() => setOpenNotes(o => ({...o,[ex.name]:!o[ex.name]}))} />
             <button onClick={() => moveToInactive(exIdx)} style={{ fontSize:10,color:TH.textMuted,background:'none',border:`2px solid ${TH.border}`,borderRadius:6,padding:'4px 6px',cursor:'pointer',fontFamily:'inherit',flexShrink:0,whiteSpace:'nowrap' }}>Inactive</button></div>
+          {openNotes[ex.name] && <NoteEditor name={ex.name} value={ex.note} onChange={v => updateNote(exIdx,v)} />}
+          <PastNotes key={ex.name} notes={pastNotes[ex.name]} sessionDate={session.date} />
           <div style={{ display:'grid',gridTemplateColumns:'26px 1fr 1fr 52px',gap:4,marginBottom:4 }}>
             <div /><div style={{ fontSize:10,color:TH.textMuted,textAlign:'center',fontWeight:500 }}>Weight (kg)</div><div style={{ fontSize:10,color:TH.textMuted,textAlign:'center',fontWeight:500 }}>Reps</div><div /></div>
           {ex.sets.map((set,setIdx) => (<div key={setIdx} style={{ display:'grid',gridTemplateColumns:'26px 1fr 1fr 52px',gap:4,marginBottom:5,alignItems:'center' }}>
