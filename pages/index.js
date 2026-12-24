@@ -984,6 +984,13 @@ function ExerciseHistory() {
   const [logs,setLogs] = useState([]); const [filterType,setFilterType] = useState('exercise');
   const [selectedBP,setSelectedBP] = useState('L'); const [selectedEx,setSelectedEx] = useState('');
   useEffect(() => { fetch('/api/exercise-log').then(r=>r.json()).then(data => { setLogs(data.filter(d => !d.noData).sort((a,b) => b.date.localeCompare(a.date))); }); }, []);
+  const [workouts,setWorkouts] = useState(null);
+  useEffect(() => { fetch('/api/workouts').then(r=>r.json()).then(setWorkouts); }, []);
+  // All-time calendar totals per type, highest first. Injured days and future dates aren't workouts done.
+  const showTotals = filterType==='exercise' && !selectedEx;
+  const totals = WORKOUT_TYPES.filter(w => w.key!=='INJ')
+    .map(w => ({...w,count:(workouts||[]).filter(e => e.type===w.key && e.date<=todayStr()).length}))
+    .filter(w => w.count>0).sort((a,b) => b.count-a.count);
   const allExercises = [...new Set(logs.flatMap(l => (l.exercises||[]).map(e => e.name)))].sort();
   const filtered = filterType==='bodypart' ? logs.filter(l => l.workoutType===selectedBP) : logs.filter(l => (l.exercises||[]).some(e => e.name===selectedEx));
   const volumeSeries = (filterType==='exercise' && selectedEx) ? [...logs]
@@ -1029,7 +1036,12 @@ function ExerciseHistory() {
       {excludedHighSetCount>0 && (<div style={{fontSize:11,color:TH.textMuted,marginTop:6,textAlign:'center'}}>{excludedHighSetCount} session{excludedHighSetCount>1?'s':''} with 4+ sets excluded for a fair comparison</div>)}
     </div>)}
     {filterType==='exercise' && selectedEx && volumeSeries.length===1 && (<div style={{textAlign:'center',padding:'0.5rem 0 1rem',color:TH.textMuted,fontSize:12}}>Log one more session to see the volume trend</div>)}
-    {filtered.length===0 && <div style={{textAlign:'center',padding:'2.5rem',color:TH.textMuted,fontSize:14}}>No data yet</div>}
+    {showTotals && totals.map(w => (<div key={w.key} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',marginBottom:8,background:TH.card,border:`2px solid ${TH.border}`,borderRadius:TH.radiusSm}}>
+      <span style={{width:30,height:30,borderRadius:8,background:w.color,border:`2px solid ${TH.border}`,boxSizing:'border-box',display:'flex',alignItems:'center',justifyContent:'center',color:w.textColor,fontSize:12,fontWeight:700,flexShrink:0}}>{w.key}</span>
+      <span style={{flex:1,fontSize:14,fontWeight:500,color:TH.text}}>{w.label}</span>
+      <span style={{fontSize:14,fontWeight:700,color:TH.text}}>{w.count} workout{w.count===1?'':'s'}</span>
+    </div>))}
+    {(showTotals ? workouts && totals.length===0 : filtered.length===0) && <div style={{textAlign:'center',padding:'2.5rem',color:TH.textMuted,fontSize:14}}>No data yet</div>}
     {filtered.map(log=>renderRow(log))}
   </div>);
 }
