@@ -210,6 +210,48 @@ function PastNotes({ notes,sessionDate }) {
   </div>);
 }
 
+// ─── EXERCISE RULES ─────────────────────────────────────────────────────────
+// A rule belongs to the exercise, not the session (e.g. "Seat on 4"), so it
+// shows every time. Stored in exercise_rules via /api/exercise-rules.
+function RuleButton({ name,open,onClick }) {
+  return (<button onClick={onClick} aria-label={`Rule for ${name}`} aria-expanded={open}
+    style={{ width:36,height:36,flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',padding:0,borderRadius:8,border:`2px solid ${TH.border}`,background:TH.blue,color:TH.text,fontSize:16,fontWeight:800,lineHeight:1,fontFamily:'inherit',cursor:'pointer',boxShadow:open?'none':'2px 2px 0 #111111' }}>R</button>);
+}
+const ruleBtnStyle = { minHeight:36,padding:'6px 14px',borderRadius:8,border:`2px solid ${TH.border}`,background:'#fff',color:TH.text,fontSize:13,fontWeight:600,fontFamily:'inherit',cursor:'pointer' };
+function RuleEditor({ name,value,onSave,onCancel }) {
+  const [text,setText] = useState(value||''); const [saving,setSaving] = useState(false); const [failed,setFailed] = useState(false);
+  async function save() {
+    if(!text.trim()||saving) return;
+    setSaving(true); setFailed(false);
+    const ok = await onSave(text.trim());
+    if(!ok) { setSaving(false); setFailed(true); } // on success the parent closes this editor
+  }
+  return (<div style={{ marginBottom:10 }}>
+    <textarea value={text} onChange={e => setText(e.target.value)} aria-label={`Rule text for ${name}`} placeholder="e.g. Seat on 4, back pad on 2" rows={2} autoFocus
+      style={{ display:'block',width:'100%',boxSizing:'border-box',padding:'9px 10px',borderRadius:10,border:`2px solid ${TH.border}`,background:TH.input,color:TH.text,fontSize:16,lineHeight:1.4,fontFamily:'inherit',resize:'vertical' }} />
+    {failed && <div role="alert" style={{ fontSize:12,color:TH.text,fontWeight:600,marginTop:6 }}>That didn't save. Check your signal and try again.</div>}
+    <div style={{ display:'flex',justifyContent:'flex-end',gap:8,marginTop:8 }}>
+      <button onClick={onCancel} style={ruleBtnStyle}>Cancel</button>
+      <button onClick={save} disabled={!text.trim()||saving} style={{ ...ruleBtnStyle,background:TH.blue,fontWeight:700,opacity:!text.trim()||saving?0.5:1 }}>{saving?'Saving…':'Save rule'}</button></div>
+  </div>);
+}
+function RulePanel({ name,rule,onSave,onDelete }) {
+  const [editing,setEditing] = useState(false); const [confirming,setConfirming] = useState(false); const [failed,setFailed] = useState(false);
+  if (editing) return <RuleEditor name={name} value={rule} onCancel={() => setEditing(false)} onSave={async t => { const ok = await onSave(t); if(ok) setEditing(false); return ok; }} />;
+  return (<div style={{ marginBottom:10,padding:'9px 10px',background:'#fff',borderRadius:8,border:`2px solid ${TH.border}` }}>
+    <div style={{ fontSize:14,lineHeight:1.4,color:TH.text,whiteSpace:'pre-wrap',overflowWrap:'anywhere' }}>{rule}</div>
+    {failed && <div role="alert" style={{ fontSize:12,color:TH.text,fontWeight:600,marginTop:6 }}>That didn't delete. Check your signal and try again.</div>}
+    <div style={{ display:'flex',justifyContent:'flex-end',gap:8,marginTop:8 }}>
+      {confirming ? (<>
+        <button onClick={() => setConfirming(false)} style={ruleBtnStyle}>Keep</button>
+        <button onClick={async () => { setFailed(false); if(!(await onDelete())) setFailed(true); }} style={{ ...ruleBtnStyle,background:TH.red }}>Yes, delete</button>
+      </>) : (<>
+        <button onClick={() => setConfirming(true)} style={ruleBtnStyle}>Delete</button>
+        <button onClick={() => setEditing(true)} style={ruleBtnStyle}>Edit</button>
+      </>)}</div>
+  </div>);
+}
+
 // ─── CALENDAR GRID — supports trophy overlay ─────────────────────────────────
 function CalendarGrid({ year,month,getCellStyle,onDayClick }) {
   const [today,setToday] = useState('');
@@ -671,6 +713,7 @@ function GymLog({ onSessionSaved }) {
       await fetch('/api/custom-exercises',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart,exercise:trimmed})});
       await fetch('/api/inactive-exercises',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart,exercise:item.exercise})});
     }
+    await fetch('/api/exercise-rules',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart,exercise:item.exercise,newExercise:trimmed})});
     loadAll();
   }
   // Permanently delete an inactive exercise.
@@ -684,6 +727,7 @@ function GymLog({ onSessionSaved }) {
   async function deleteInactiveExercise(item) {
     const bodyPart = item.bodyPart;
     const customDoc = (customExercises[bodyPart]||[]).find(c => c.exercise===item.exercise);
+    await fetch('/api/exercise-rules',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart,exercise:item.exercise})});
     if (customDoc) {
       await deleteInactive(item._id);
       await deleteCustomExercise(customDoc._id);
@@ -741,6 +785,8 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   const [previousData,setPreviousData] = useState({});
   const [pastNotes,setPastNotes] = useState({}); // exercise name -> [{date,note}] newest first
   const [openNotes,setOpenNotes] = useState({}); // exercise name -> note box open
+  const [rules,setRules] = useState(null); // exercise name -> rule text; null until loaded
+  const [openRules,setOpenRules] = useState({}); // exercise name -> rule panel (or add box) open
   const [showAddExercise,setShowAddExercise] = useState(false);
   const [newExerciseName,setNewExerciseName] = useState('');
   const [addingExercise,setAddingExercise] = useState(false);
@@ -773,6 +819,29 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
     });
     setPastNotes(notesMap);
   }, [allLogs,session.workoutType,session.date]);
+
+  // If this fails, rules stays null and "Add rule" is hidden, so an existing
+  // rule that couldn't be loaded can't be overwritten by accident.
+  useEffect(() => {
+    if(isCardioType) return;
+    fetch(`/api/exercise-rules?bodyPart=${encodeURIComponent(session.workoutType)}`).then(r => r.ok?r.json():Promise.reject()).then(docs => {
+      const map = {}; docs.forEach(d => { map[d.exercise] = d.rule; }); setRules(map);
+    }).catch(() => {});
+  }, [session.workoutType]);
+  async function sendRule(method,name,rule) {
+    try { const r = await fetch('/api/exercise-rules',{method,headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart:session.workoutType,exercise:name,rule})}); return r.ok; } catch(e) { return false; }
+  }
+  function closeRule(name) { setOpenRules(o => ({...o,[name]:false})); }
+  async function saveRule(name,rule) {
+    const ok = await sendRule('POST',name,rule);
+    if(ok) { setRules(m => ({...m,[name]:rule})); closeRule(name); }
+    return ok;
+  }
+  async function deleteRule(name) {
+    const ok = await sendRule('DELETE',name);
+    if(ok) { setRules(m => { const n={...m}; delete n[name]; return n; }); closeRule(name); }
+    return ok;
+  }
 
   const isFirstRender = useRef(true);
   useEffect(() => {
@@ -823,6 +892,7 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
     const trimmed = renameValue.trim();
     if(!trimmed || trimmed===item.exercise) { cancelRename(); return; }
     await onRenameInactive(item,trimmed);
+    setRules(m => { if(!m||!m[item.exercise]) return m; const n={...m,[trimmed]:m[item.exercise]}; delete n[item.exercise]; return n; });
     cancelRename();
   }
   function addBackFromInactive(item) {
@@ -831,6 +901,7 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   }
   async function deleteInactiveItem(item) {
     await onDeleteInactive(item);
+    setRules(m => { if(!m) return m; const n={...m}; delete n[item.exercise]; return n; });
   }
 
   async function addCustomExercise() {
@@ -928,7 +999,8 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
         })}</div>)}
       {exercises.length===0 && (<div style={{ textAlign:'center',padding:'2rem',color:TH.textMuted,fontSize:14 }}>No exercises added yet</div>)}
       {exercises.map((ex,exIdx) => {
-        const prev = previousData[ex.name];
+        const prev = previousData[ex.name]; const rule = rules&&rules[ex.name]; const ruleOpen = !!openRules[ex.name];
+        const toggleRule = () => setOpenRules(o => ({...o,[ex.name]:!o[ex.name]}));
         return (<div key={exIdx} style={{ marginBottom:'1.25rem',background:TH.card,borderRadius:TH.radiusSm,padding:'12px',boxShadow:TH.shadowSm,border:`3px solid ${TH.border}`,position:'relative',overflow:'hidden' }}>
           <div style={{ display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'0.75rem',gap:8 }}>
             <div style={{ display:'flex',alignItems:'center',gap:6,minWidth:0,flex:1 }}>
@@ -936,8 +1008,10 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
                 <button onClick={() => moveExercise(exIdx,-1)} disabled={exIdx===0} style={{ background:TH.cardAlt,border:`2px solid ${TH.border}`,borderRadius:4,padding:'4px 8px',fontSize:14,color:exIdx===0?TH.textMuted:TH.textSec,cursor:exIdx===0?'default':'pointer',lineHeight:'1' }}>▲</button>
                 <button onClick={() => moveExercise(exIdx,1)} disabled={exIdx===exercises.length-1} style={{ background:TH.cardAlt,border:`2px solid ${TH.border}`,borderRadius:4,padding:'4px 8px',fontSize:14,color:exIdx===exercises.length-1?TH.textMuted:TH.textSec,cursor:exIdx===exercises.length-1?'default':'pointer',lineHeight:'1' }}>▼</button></div>
               <span style={{ fontWeight:600,fontSize:14,lineHeight:1.25,color:TH.text,overflowWrap:'anywhere',minWidth:0 }}>{ex.name}</span></div>
+            {rule && <RuleButton name={ex.name} open={ruleOpen} onClick={toggleRule} />}
             <NoteButton name={ex.name} filled={hasNote(ex)} open={!!openNotes[ex.name]} onClick={() => setOpenNotes(o => ({...o,[ex.name]:!o[ex.name]}))} />
             <button onClick={() => moveToInactive(exIdx)} style={{ fontSize:10,color:TH.textMuted,background:'none',border:`2px solid ${TH.border}`,borderRadius:6,padding:'4px 6px',cursor:'pointer',fontFamily:'inherit',flexShrink:0,whiteSpace:'nowrap' }}>Inactive</button></div>
+          {rule && ruleOpen && <RulePanel key={`rule-${ex.name}`} name={ex.name} rule={rule} onSave={t => saveRule(ex.name,t)} onDelete={() => deleteRule(ex.name)} />}
           {openNotes[ex.name] && <NoteEditor name={ex.name} value={ex.note} onChange={v => updateNote(exIdx,v)} />}
           <PastNotes key={ex.name} notes={pastNotes[ex.name]} sessionDate={session.date} />
           <div style={{ display:'grid',gridTemplateColumns:'26px 1fr 1fr 52px',gap:4,marginBottom:4 }}>
@@ -961,6 +1035,10 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
               <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V5" /><path d="M5 12l7-7 7 7" /></svg>
             </button>
           </div>)}
+          {rules && !rule && (ruleOpen
+            ? <div style={{ marginTop:10 }}><RuleEditor key={`rule-${ex.name}`} name={ex.name} onCancel={toggleRule} onSave={t => saveRule(ex.name,t)} /></div>
+            : <div style={{ display:'flex',justifyContent:'flex-end',marginTop:6,marginBottom:-6 }}>
+                <button onClick={toggleRule} aria-label={`Add rule for ${ex.name}`} style={{ minHeight:32,padding:'4px 2px',background:'none',border:'none',color:TH.textMuted,fontSize:11,fontWeight:500,fontFamily:'inherit',cursor:'pointer' }}>📌 Add rule</button></div>)}
         </div>);
       })}
       {!showAddExercise ? (
