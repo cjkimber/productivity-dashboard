@@ -251,6 +251,44 @@ function RulePanel({ name,rule,onSave,onDelete }) {
       </>)}</div>
   </div>);
 }
+// The discreet link in the bottom corner, shown only while there's no rule.
+function AddRule({ name,open,onToggle,onSave }) {
+  if (open) return <div style={{ marginTop:10 }}><RuleEditor name={name} onCancel={onToggle} onSave={onSave} /></div>;
+  return (<div style={{ display:'flex',justifyContent:'flex-end',marginTop:6,marginBottom:-6 }}>
+    <button onClick={onToggle} aria-label={`Add rule for ${name}`} style={{ minHeight:32,padding:'4px 2px',background:'none',border:'none',color:TH.textMuted,fontSize:11,fontWeight:500,fontFamily:'inherit',cursor:'pointer' }}>📌 Add rule</button></div>);
+}
+// Loads and saves the rules for one workout type; pass null when not needed.
+// If loading fails, rules stays null and "Add rule" is hidden, so an existing
+// rule that couldn't be loaded can't be overwritten by accident.
+function useExerciseRules(bodyPart) {
+  const [rules,setRules] = useState(null); // exercise name -> rule text
+  const [openRules,setOpenRules] = useState({}); // exercise name -> rule panel (or add box) open
+  useEffect(() => {
+    setRules(null); setOpenRules({});
+    if(!bodyPart) return;
+    let stale = false;
+    fetch(`/api/exercise-rules?bodyPart=${encodeURIComponent(bodyPart)}`).then(r => r.ok?r.json():Promise.reject()).then(docs => {
+      if(stale) return;
+      const map = {}; docs.forEach(d => { map[d.exercise] = d.rule; }); setRules(map);
+    }).catch(() => {});
+    return () => { stale = true; };
+  }, [bodyPart]);
+  async function sendRule(method,name,rule) {
+    try { const r = await fetch('/api/exercise-rules',{method,headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart,exercise:name,rule})}); return r.ok; } catch(e) { return false; }
+  }
+  function closeRule(name) { setOpenRules(o => ({...o,[name]:false})); }
+  async function saveRule(name,rule) {
+    const ok = await sendRule('POST',name,rule);
+    if(ok) { setRules(m => ({...m,[name]:rule})); closeRule(name); }
+    return ok;
+  }
+  async function deleteRule(name) {
+    const ok = await sendRule('DELETE',name);
+    if(ok) { setRules(m => { const n={...m}; delete n[name]; return n; }); closeRule(name); }
+    return ok;
+  }
+  return { rules,setRules,openRules,setOpenRules,saveRule,deleteRule };
+}
 
 // ─── CALENDAR GRID — supports trophy overlay ─────────────────────────────────
 function CalendarGrid({ year,month,getCellStyle,onDayClick }) {
@@ -318,6 +356,7 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
   const [editSession,setEditSession] = useState(null);
   const [editing,setEditing] = useState(false);
   const [openNotes,setOpenNotes] = useState({}); // exercise index -> note box open (edit mode)
+  const { rules,openRules,setOpenRules,saveRule,deleteRule } = useExerciseRules(editing&&editSession&&!['R','XT'].includes(editSession.workoutType)?editSession.workoutType:null);
   const [moveMode,setMoveMode] = useState(false);
   const [moveDate,setMoveDate] = useState('');
 
@@ -567,10 +606,15 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
                   <input type="number" value={editSession.xtCalories||''} onChange={e => setEditSession(prev => ({...prev,xtCalories:e.target.value}))} style={{ ...inputStyle,width:'100%' }} /></div>
               </div>
             )}
-            {!isRowingType && !isXTType && (editSession.exercises||[]).map((ex,exIdx) => (<div key={exIdx} style={{ padding:'8px 0',borderBottom:`2px solid ${TH.borderSoft}` }}>
+            {!isRowingType && !isXTType && (editSession.exercises||[]).map((ex,exIdx) => {
+              const rule = rules&&rules[ex.name]; const ruleOpen = !!openRules[ex.name];
+              const toggleRule = () => setOpenRules(o => ({...o,[ex.name]:!o[ex.name]}));
+              return (<div key={exIdx} style={{ padding:'8px 0',borderBottom:`2px solid ${TH.borderSoft}` }}>
               <div style={{ display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,marginBottom:8 }}>
-                <span style={{ fontWeight:600,fontSize:13,color:TH.text,minWidth:0 }}>{ex.name}</span>
+                <span style={{ fontWeight:600,fontSize:13,color:TH.text,minWidth:0,flex:1 }}>{ex.name}</span>
+                {rule && <RuleButton name={ex.name} open={ruleOpen} onClick={toggleRule} />}
                 <NoteButton name={ex.name} filled={hasNote(ex)} open={!!openNotes[exIdx]} onClick={() => setOpenNotes(o => ({...o,[exIdx]:!o[exIdx]}))} /></div>
+              {rule && ruleOpen && <RulePanel name={ex.name} rule={rule} onSave={t => saveRule(ex.name,t)} onDelete={() => deleteRule(ex.name)} />}
               {openNotes[exIdx] && <NoteEditor name={ex.name} value={ex.note} onChange={v => updateEditNote(exIdx,v)} />}
               {ex.sets.map((set,setIdx) => (<div key={setIdx} style={{ display:'flex',alignItems:'center',gap:6,marginBottom:5 }}>
                 <span style={{ fontSize:11,color:TH.textMuted,width:22,flexShrink:0 }}>S{setIdx+1}</span>
@@ -580,7 +624,8 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
                 <span style={{ fontSize:11,color:TH.textMuted }}>reps</span>
               </div>))}
               <button onClick={() => addEditSet(exIdx)} style={{ fontSize:11,color:TH.textMuted,background:'none',border:`2px dashed ${TH.borderMed}`,borderRadius:8,padding:'5px 10px',cursor:'pointer',width:'100%',marginTop:3,fontFamily:'inherit' }}>+ Add set</button>
-            </div>))}
+              {rules && !rule && <div style={{ marginBottom:6 }}><AddRule name={ex.name} open={ruleOpen} onToggle={toggleRule} onSave={t => saveRule(ex.name,t)} /></div>}
+            </div>);})}
             {!isRowingType && editSession.sessionNotes!==undefined && (<div><div style={{ fontSize:11,color:TH.textMuted,marginBottom:3 }}>Notes</div>
               <textarea value={editSession.sessionNotes||''} onChange={e => setEditSession(prev => ({...prev,sessionNotes:e.target.value}))} rows={2} style={{ width:'100%',padding:'8px',borderRadius:10,border:`2px solid ${TH.borderMed}`,background:TH.input,color:TH.text,fontSize:13,fontFamily:'inherit',resize:'vertical',boxShadow:TH.glow }} /></div>)}
             {!isRowingType && (
@@ -785,8 +830,6 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   const [previousData,setPreviousData] = useState({});
   const [pastNotes,setPastNotes] = useState({}); // exercise name -> [{date,note}] newest first
   const [openNotes,setOpenNotes] = useState({}); // exercise name -> note box open
-  const [rules,setRules] = useState(null); // exercise name -> rule text; null until loaded
-  const [openRules,setOpenRules] = useState({}); // exercise name -> rule panel (or add box) open
   const [showAddExercise,setShowAddExercise] = useState(false);
   const [newExerciseName,setNewExerciseName] = useState('');
   const [addingExercise,setAddingExercise] = useState(false);
@@ -794,6 +837,7 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   const isRowingType = session.workoutType==='R';
   const isXTType = session.workoutType==='XT';
   const isCardioType = isRowingType || isXTType;
+  const { rules,setRules,openRules,setOpenRules,saveRule,deleteRule } = useExerciseRules(isCardioType?null:session.workoutType);
   const [rowingType,setRowingType] = useState(session.rowingType||'time');
   const [rowingValue,setRowingValue] = useState(session.rowingValue||'');
   const [xtDuration,setXtDuration] = useState(session.xtDuration||'');
@@ -819,29 +863,6 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
     });
     setPastNotes(notesMap);
   }, [allLogs,session.workoutType,session.date]);
-
-  // If this fails, rules stays null and "Add rule" is hidden, so an existing
-  // rule that couldn't be loaded can't be overwritten by accident.
-  useEffect(() => {
-    if(isCardioType) return;
-    fetch(`/api/exercise-rules?bodyPart=${encodeURIComponent(session.workoutType)}`).then(r => r.ok?r.json():Promise.reject()).then(docs => {
-      const map = {}; docs.forEach(d => { map[d.exercise] = d.rule; }); setRules(map);
-    }).catch(() => {});
-  }, [session.workoutType]);
-  async function sendRule(method,name,rule) {
-    try { const r = await fetch('/api/exercise-rules',{method,headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart:session.workoutType,exercise:name,rule})}); return r.ok; } catch(e) { return false; }
-  }
-  function closeRule(name) { setOpenRules(o => ({...o,[name]:false})); }
-  async function saveRule(name,rule) {
-    const ok = await sendRule('POST',name,rule);
-    if(ok) { setRules(m => ({...m,[name]:rule})); closeRule(name); }
-    return ok;
-  }
-  async function deleteRule(name) {
-    const ok = await sendRule('DELETE',name);
-    if(ok) { setRules(m => { const n={...m}; delete n[name]; return n; }); closeRule(name); }
-    return ok;
-  }
 
   const isFirstRender = useRef(true);
   useEffect(() => {
@@ -1035,10 +1056,7 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
               <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V5" /><path d="M5 12l7-7 7 7" /></svg>
             </button>
           </div>)}
-          {rules && !rule && (ruleOpen
-            ? <div style={{ marginTop:10 }}><RuleEditor key={`rule-${ex.name}`} name={ex.name} onCancel={toggleRule} onSave={t => saveRule(ex.name,t)} /></div>
-            : <div style={{ display:'flex',justifyContent:'flex-end',marginTop:6,marginBottom:-6 }}>
-                <button onClick={toggleRule} aria-label={`Add rule for ${ex.name}`} style={{ minHeight:32,padding:'4px 2px',background:'none',border:'none',color:TH.textMuted,fontSize:11,fontWeight:500,fontFamily:'inherit',cursor:'pointer' }}>📌 Add rule</button></div>)}
+          {rules && !rule && <AddRule key={`add-rule-${ex.name}`} name={ex.name} open={ruleOpen} onToggle={toggleRule} onSave={t => saveRule(ex.name,t)} />}
         </div>);
       })}
       {!showAddExercise ? (
