@@ -58,6 +58,18 @@ const WORKOUT_TYPES = [
 const CARDIO_KEYS = ['R','KB','XT'];
 function slotForType(type) { return CARDIO_KEYS.includes(type) ? 'secondary' : 'primary'; }
 
+// The four main workouts always lead the workout picker. Ones not yet done in
+// the Monday–Sunday week containing dateStr come first; done ones drop below.
+// The date itself is ignored, so changing a day's type doesn't count its own entry.
+const MAIN_KEYS = ['L','B','C','D'];
+function weekStartStr(dateStr) { const [y,m,d]=dateStr.split('-').map(Number); const dt=new Date(y,m-1,d); dt.setDate(dt.getDate()-(dt.getDay()+6)%7); return toDateStr(dt.getFullYear(),dt.getMonth(),dt.getDate()); }
+function orderedWorkoutTypes(entries, dateStr) {
+  const week = weekStartStr(dateStr);
+  const done = new Set(entries.filter(e => e.date!==dateStr && weekStartStr(e.date)===week).map(e => e.type));
+  const main = WORKOUT_TYPES.filter(w => MAIN_KEYS.includes(w.key));
+  return [...main.filter(w => !done.has(w.key)),...main.filter(w => done.has(w.key)),...WORKOUT_TYPES.filter(w => !MAIN_KEYS.includes(w.key))];
+}
+
 const DEFAULT_EXERCISES = {
   L:['Squats','Smith Squats','Leg Extensions','Single Leg KB Squats','KB Lunges','Lying Ham Curl','Seated Leg Curl'],
   B:['Lying EZ Rows','Wide Grip Pulldowns','Seated Cable Row','Close Grip Pulldowns','Dbell Rows','Fixed Pulldowns','Assisted Pull Ups','Dbell Curls','Standing EZ Curls','EZ Preacher Curls','Preacher Dbell Curls','Cable Curls','Single Cable Curls','21s'],
@@ -321,7 +333,7 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
   function openDay(dateStr) {
     const entries = byDate[dateStr] || {};
     if (!entries.primary && !entries.secondary) {
-      setForm({type:'L'}); setModalSlot(null); setModal(dateStr); setMoveMode(false); setMoveDate('');
+      setForm({type:orderedWorkoutTypes(data,dateStr)[0].key}); setModalSlot(null); setModal(dateStr); setMoveMode(false); setMoveDate('');
       return;
     }
     setSummaryModal(dateStr);
@@ -383,7 +395,7 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
           if (!entry) {
             const canAdd = slot==='secondary' ? (otherEntry && otherEntry.type!=='INJ') : (otherEntry && CARDIO_KEYS.includes(otherEntry.type));
             if (!canAdd) return null;
-            return (<button key={slot} onClick={() => openTypePicker(summaryModal, slot, slot==='primary'?'L':'R')}
+            return (<button key={slot} onClick={() => openTypePicker(summaryModal, slot, slot==='primary'?orderedWorkoutTypes(data,summaryModal)[0].key:'R')}
               style={{ fontSize:13,color:TH.cyan,background:'#fff',border:`2px dashed ${TH.borderMed}`,borderRadius:TH.radiusSm,padding:'12px',cursor:'pointer',fontFamily:'inherit',fontWeight:600 }}>
               + Add {slot==='primary'?'weights':'cardio'} session
             </button>);
@@ -429,7 +441,7 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
           <div>
             <label style={{ fontSize:12,color:TH.textSec,display:'block',marginBottom:8,fontWeight:500 }}>Workout type</label>
             <div style={{ display:'flex',flexDirection:'column',gap:8 }}>
-              {WORKOUT_TYPES.filter(w => !modalSlot || (modalSlot==='primary' ? GYM_LABEL_KEYS.includes(w.key) : CARDIO_KEYS.includes(w.key))).map(w => (<button key={w.key} onClick={() => setForm(f => ({...f,type:w.key}))}
+              {orderedWorkoutTypes(data,modal).filter(w => !modalSlot || (modalSlot==='primary' ? GYM_LABEL_KEYS.includes(w.key) : CARDIO_KEYS.includes(w.key))).map(w => (<button key={w.key} onClick={() => setForm(f => ({...f,type:w.key}))}
                 style={{ display:'flex',alignItems:'center',gap:10,padding:'10px 14px',borderRadius:TH.radiusSm,border:`2px solid ${TH.border}`,background:form.type===w.key?w.color:TH.card,textAlign:'left',cursor:'pointer',fontFamily:'inherit',boxShadow:form.type===w.key?TH.shadowXs:'none',transform:form.type===w.key?'translate(-1px,-1px)':'none' }}>
                 <span style={{ width:30,height:30,borderRadius:8,background:w.color,border:`2px solid ${TH.border}`,boxSizing:'border-box',display:'flex',alignItems:'center',justifyContent:'center',color:w.textColor,fontSize:w.emoji?16:12,fontWeight:700,flexShrink:0 }}>{w.emoji||w.key}</span>
                 <span style={{ fontSize:14,color:TH.text,fontWeight:form.type===w.key?700:500 }}>{w.label}</span>
