@@ -444,7 +444,8 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
       getCellStyle={(day,dateStr) => {
         const entries = byDate[dateStr] || {};
         const primary = entries.primary; const secondary = entries.secondary;
-        if (!primary && !secondary) return {border:`2px solid ${TH.borderSoft}`,color:TH.textMuted,borderRadius:TH.radiusSm};
+        // Gym is closed every Christmas Day
+        if (!primary && !secondary) return {border:`2px solid ${TH.borderSoft}`,color:TH.textMuted,borderRadius:TH.radiusSm,overlayEmoji:dateStr.endsWith('-12-25')?'🎅':null};
         const dayLogs = logByDate[dateStr] || {};
         const isAM = !!(dayLogs.primary?.am || dayLogs.secondary?.am);
         if (primary && secondary) {
