@@ -802,6 +802,13 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
     }));
   }
 
+  // Replaces this exercise's sets with the ones shown in its "Last logged" box.
+  // Only the sets change, so any note typed for today is kept.
+  function fillFromLast(exIdx,prevSets) {
+    const sets = prevSets.filter(s => s.reps||s.weight).map(s => ({weight:s.weight||'',reps:s.reps||''}));
+    setExercises(prev => prev.map((ex,i) => i!==exIdx?ex:{...ex,sets}));
+  }
+
   function moveToInactive(exIdx) { const ex=exercises[exIdx]; onMoveInactive(session.workoutType,ex.name); setExercises(prev => prev.filter((_,i) => i!==exIdx)); }
   function moveExercise(fromIdx,direction) {
     const toIdx=fromIdx+direction; if(toIdx<0||toIdx>=exercises.length) return;
@@ -945,9 +952,14 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
             </div>
           </div>))}
           <button onClick={() => addSet(exIdx)} style={{ fontSize:12,color:TH.textMuted,background:'none',border:`2px dashed ${TH.borderMed}`,borderRadius:8,padding:'7px 12px',cursor:'pointer',width:'100%',marginTop:4,fontFamily:'inherit',fontWeight:500 }}>+ Add set</button>
-          {prev && (<div style={{ marginTop:10,padding:'8px 10px',background:TH.cardAlt,borderRadius:8,border:`2px solid ${TH.border}` }}>
-            <div style={{ fontSize:11,color:TH.textMuted,marginBottom:4 }}>Last logged — {fmtDate(prev.date)}</div>
-            <div style={{ display:'flex',flexWrap:'wrap',gap:6 }}>{prev.sets.filter(s=>s.reps||s.weight).map((s,i) => <span key={i} style={{ background:TH.input,border:`2px solid ${TH.border}`,borderRadius:5,padding:'3px 8px',fontSize:12,color:TH.textSec }}>{s.reps} x {s.weight}kg</span>)}</div>
+          {prev && (<div style={{ display:'flex',alignItems:'stretch',gap:6,marginTop:10 }}>
+            <div style={{ flex:1,minWidth:0,padding:'8px 10px',background:TH.cardAlt,borderRadius:8,border:`2px solid ${TH.border}` }}>
+              <div style={{ fontSize:11,color:TH.textMuted,marginBottom:4 }}>Last logged — {fmtDate(prev.date)}</div>
+              <div style={{ display:'flex',flexWrap:'wrap',gap:6 }}>{prev.sets.filter(s=>s.reps||s.weight).map((s,i) => <span key={i} style={{ background:TH.input,border:`2px solid ${TH.border}`,borderRadius:5,padding:'3px 8px',fontSize:12,color:TH.textSec }}>{s.reps} x {s.weight}kg</span>)}</div>
+            </div>
+            <button onClick={() => fillFromLast(exIdx,prev.sets)} title="Fill in last logged sets" aria-label={`Fill in last logged sets for ${ex.name}`} style={{ width:42,flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',padding:0,background:TH.yellow,color:TH.text,border:`2px solid ${TH.border}`,borderRadius:8,cursor:'pointer',fontFamily:'inherit' }}>
+              <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20V5" /><path d="M5 12l7-7 7 7" /></svg>
+            </button>
           </div>)}
         </div>);
       })}
