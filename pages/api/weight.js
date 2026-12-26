@@ -6,6 +6,11 @@ export default async function handler(req, res) {
   const collection = db.collection('weight');
 
   if (req.method === 'GET') {
+    // ?all=1 returns every weigh-in, for the all-time graph
+    if (req.query['all']) {
+      const everything = await collection.find({}).sort({ date: 1 }).toArray();
+      return res.status(200).json(everything);
+    }
     const year = parseInt(req.query['year']);
     const month = parseInt(req.query['month']);
     const startDate = `${year}-${String(month).padStart(2, '0')}-01`;
