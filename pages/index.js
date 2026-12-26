@@ -1155,39 +1155,91 @@ function ExerciseHistory() {
   </div>);
 }
 
-// ─── ALL-TIME WEIGHT GRAPH ──────────────────────────────────────────────────
-// Points sit at their real dates, so gaps between weigh-ins show at true length.
-// Stretches of 180+ days with no weigh-ins are drawn dotted.
-const WEIGHT_GAP_MS = 180*24*60*60*1000;
-function AllTimeWeightChart({ refreshKey }) {
+// ─── WEIGHT HISTORY GRAPH ───────────────────────────────────────────────────
+// Shows a set period or a custom date range. Points sit at their real dates, so gaps
+// between weigh-ins show at true length; 180+ days with no weigh-ins are drawn dotted.
+const DAY_MS = 24*60*60*1000;
+const WEIGHT_GAP_MS = 180*DAY_MS;
+const WEIGHT_PERIODS = [
+  { key:'1m',label:'1 month',title:'last month',months:1 },
+  { key:'6m',label:'6 months',title:'last 6 months',months:6 },
+  { key:'1y',label:'1 year',title:'last year',months:12 },
+  { key:'year',label:'This year',title:'this year' },
+  { key:'all',label:'All',title:'all time' },
+];
+function monthsBefore(dateStr,n) { const [y,m,d]=dateStr.split('-').map(Number); const last=new Date(y,m-n,0); return toDateStr(last.getFullYear(),last.getMonth(),Math.min(d,last.getDate())); }
+// Year, month or day labels, depending on how long the period is.
+function weightTicks(min,max) {
+  const days=(max-min)/DAY_MS; const fmt=(v,o)=>new Date(v).toLocaleDateString('en-GB',{...o,timeZone:'UTC'}); const start=new Date(min); const out=[];
+  if(days>800){for(let y=start.getUTCFullYear();Date.UTC(y,0,1)<max;y++){const v=Date.UTC(y,0,1);if(v>=min)out.push({value:v,label:String(y)});}return out;}
+  if(days>75){const step=Math.ceil(days/30/6);for(let i=0;Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+i,1)<=max;i+=1){const v=Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+i,1);if(v>=min&&new Date(v).getUTCMonth()%step===0)out.push({value:v,label:fmt(v,{month:'short'})+(days>330?` ${String(new Date(v).getUTCFullYear()).slice(2)}`:'')});}return out;}
+  const step=Math.max(1,Math.ceil(days/5))*DAY_MS; for(let v=min;v<=max;v+=step)out.push({value:v,label:fmt(v,{day:'numeric',month:'short'})}); return out;
+}
+function WeightHistoryChart({ refreshKey }) {
   const [entries,setEntries]=useState([]); const [failed,setFailed]=useState(false);
+  const [period,setPeriod]=useState('all'); const [from,setFrom]=useState(''); const [to,setTo]=useState('');
   useEffect(()=>{
     let stale=false;
     fetch('/api/weight?all=1').then(r=>{if(!r.ok)throw new Error('load failed');return r.json();})
       .then(d=>{if(!stale){setEntries(d);setFailed(false);}}).catch(()=>{if(!stale)setFailed(true);});
     return()=>{stale=true;};
   },[refreshKey]);
-  if(failed)return(<div role="alert" style={{fontSize:12,color:TH.textMuted,marginTop:'1.5rem'}}>The all-time graph didn't load. Check your signal and reopen this tab.</div>);
-  const sorted=entries.filter(e=>e.date&&!isNaN(parseFloat(e.weight))).map(e=>({date:e.date,x:Date.parse(e.date),y:parseFloat(e.weight)})).sort((a,b)=>a.x-b.x);
-  if(sorted.length<2)return null;
-  const low=sorted.reduce((m,p)=>p.y<m.y?p:m); const high=sorted.reduce((m,p)=>p.y>m.y?p:m);
-  const firstYear=new Date(sorted[0].x).getUTCFullYear(); const lastYear=new Date(sorted[sorted.length-1].x).getUTCFullYear();
-  const years=Array.from({length:lastYear-firstYear+1},(_,i)=>firstYear+i);
-  const base=darkChartOpts({yMin:Math.floor((low.y-2)/5)*5,yMax:Math.ceil((high.y+1)/5)*5,yTicks:{stepSize:5,callback:v=>`${v}kg`}});
-  const options={...base,interaction:{mode:'nearest',axis:'x',intersect:false},
-    plugins:{...base.plugins,tooltip:{displayColors:false,callbacks:{title:items=>items.length?fmtDate(sorted[items[0].dataIndex].date):'',label:ctx=>`${ctx.parsed.y} kg`}}},
-    scales:{...base.scales,x:{...base.scales.x,type:'linear',min:Date.UTC(firstYear,0,1),max:Date.UTC(lastYear+1,0,1),
-      afterBuildTicks:axis=>{axis.ticks=years.map(y=>({value:Date.UTC(y,0,1)}));},
-      ticks:{...base.scales.x.ticks,align:'start',maxRotation:0,callback:v=>String(new Date(v).getUTCFullYear())}}}};
-  const chartData={datasets:[{data:sorted,borderColor:TH.border,backgroundColor:'rgba(133,210,255,0.35)',borderWidth:2,pointRadius:3,pointHoverRadius:6,pointBackgroundColor:TH.blue,pointBorderColor:TH.border,pointBorderWidth:1,pointStyle:'rect',tension:0,fill:true,
-    segment:{borderDash:c=>c.p1.parsed.x-c.p0.parsed.x>=WEIGHT_GAP_MS?[2,4]:undefined}}]};
+  if(failed)return(<div role="alert" style={{fontSize:12,color:TH.textMuted,marginTop:'1.5rem'}}>The weight graph didn't load. Check your signal and reopen this tab.</div>);
+  const everything=entries.filter(e=>e.date&&!isNaN(parseFloat(e.weight))).map(e=>({date:e.date,x:Date.parse(e.date),y:parseFloat(e.weight)})).sort((a,b)=>a.x-b.x);
+  if(everything.length===0)return null;
+  const now=new Date(); const today=toDateStr(now.getFullYear(),now.getMonth(),now.getDate());
+  const first=everything[0].date; const newest=everything[everything.length-1]; const end=newest.date>today?newest.date:today;
+  function rangeFor(key){
+    if(key==='custom')return[from||first,to||end];
+    if(key==='year')return[`${now.getFullYear()}-01-01`,today];
+    const p=WEIGHT_PERIODS.find(w=>w.key===key); return p.months?[monthsBefore(today,p.months),today]:[first,end];
+  }
+  const [start,stop]=rangeFor(period); const backwards=start>stop;
+  const shown=everything.filter(p=>p.date>=start&&p.date<=stop);
+  // Custom opens on whatever period was already showing, ready to adjust.
+  function openCustom(){if(period==='custom')return;setFrom(start);setTo(stop);setPeriod('custom');}
+  const title=period==='custom'?'custom dates':WEIGHT_PERIODS.find(w=>w.key===period).title;
+  const chip=active=>({padding:'9px 11px',borderRadius:8,border:`2px solid ${TH.border}`,background:active?TH.text:TH.card,color:active?'#fff':TH.text,fontSize:13,fontWeight:600,cursor:'pointer',fontFamily:'inherit'});
+  const dateStyle={width:'100%',minWidth:0,boxSizing:'border-box',WebkitAppearance:'none',appearance:'none',minHeight:44,padding:'8px 10px',borderRadius:8,border:`2px solid ${TH.border}`,background:TH.input,color:TH.text,fontSize:16,fontFamily:'inherit'};
+  const dateLabel={flex:'1 1 0',minWidth:0,fontSize:12,color:TH.textSec,fontWeight:500};
+  let body;
+  if(backwards)body=(<div role="alert" style={{padding:'1.5rem 0',textAlign:'center',fontSize:13,color:TH.text,fontWeight:600}}>The start date is after the end date.</div>);
+  else if(shown.length===0)body=(<div style={{padding:'1.5rem 0',textAlign:'center',fontSize:13,color:TH.textMuted,lineHeight:1.6}}>No weigh-ins in this period.<br/>Your latest was {newest.y} kg on {fmtDate(newest.date)}.</div>);
+  else{
+    const low=shown.reduce((m,p)=>p.y<m.y?p:m); const high=shown.reduce((m,p)=>p.y>m.y?p:m);
+    const change=Math.round((shown[shown.length-1].y-shown[0].y)*100)/100;
+    let min=Date.parse(start<first?(period==='custom'?first:start):start); let max=Date.parse(stop>end?end:stop);
+    if((max-min)/DAY_MS>800&&period==='all'){min=Date.UTC(new Date(min).getUTCFullYear(),0,1);max=Date.UTC(new Date(max).getUTCFullYear()+1,0,1);}
+    if(max-min<2*DAY_MS){min-=DAY_MS;max+=DAY_MS;}
+    const ticks=weightTicks(min,max); const spread=high.y-low.y; const step=spread>12?5:spread>5?2:1;
+    const base=darkChartOpts({yMin:Math.floor((low.y-step*0.4)/step)*step,yMax:Math.ceil((high.y+step*0.2)/step)*step,yTicks:{stepSize:step,callback:v=>`${v}kg`}});
+    const options={...base,interaction:{mode:'nearest',axis:'x',intersect:false},
+      plugins:{...base.plugins,tooltip:{displayColors:false,callbacks:{title:items=>items.length&&shown[items[0].dataIndex]?fmtDate(shown[items[0].dataIndex].date):'',label:ctx=>`${ctx.parsed.y} kg`}}},
+      scales:{...base.scales,x:{...base.scales.x,type:'linear',min,max,afterBuildTicks:axis=>{axis.ticks=ticks.map(t=>({value:t.value}));},
+        ticks:{...base.scales.x.ticks,align:period==='all'?'start':'center',maxRotation:0,callback:v=>{const t=ticks.find(k=>k.value===v);return t?t.label:'';}}}}};
+    const chartData={datasets:[{data:shown,clip:8,borderColor:TH.border,backgroundColor:'rgba(133,210,255,0.35)',borderWidth:2,pointRadius:shown.length>30?3:4,pointHoverRadius:6,pointBackgroundColor:TH.blue,pointBorderColor:TH.border,pointBorderWidth:1,pointStyle:'rect',tension:0,fill:true,
+      segment:{borderDash:c=>c.p1.parsed.x-c.p0.parsed.x>=WEIGHT_GAP_MS?[2,4]:undefined}}]};
+    const hasGap=shown.some((p,i)=>i>0&&p.x-shown[i-1].x>=WEIGHT_GAP_MS);
+    body=(<>
+      <div style={{fontSize:12,color:TH.textSec,marginBottom:10,lineHeight:1.5}}>
+        <div>Lowest <b>{low.y} kg</b> on {fmtDate(low.date)}</div>
+        <div>Highest <b>{high.y} kg</b> on {fmtDate(high.date)}</div>
+        {shown.length>1&&<div>Change <b>{change>0?'+':''}{change} kg</b> over {shown.length} weigh-ins</div>}</div>
+      <div style={{height:260}} role="img" aria-label={`Weight graph, ${title}, ${shown.length} weigh-ins. Lowest ${low.y} kg on ${fmtDate(low.date)}, highest ${high.y} kg on ${fmtDate(high.date)}, latest ${shown[shown.length-1].y} kg.`}><Line data={chartData} options={options} /></div>
+      {hasGap&&<div style={{display:'flex',alignItems:'center',gap:6,fontSize:11,color:TH.textSec,marginTop:8}}><span style={{width:18,height:0,borderTop:`2px dotted ${TH.border}`}} />6+ months with no weigh-ins</div>}
+    </>);
+  }
   return(<div style={{marginTop:'1.5rem',background:TH.card,border:`3px solid ${TH.border}`,borderRadius:TH.radius,boxShadow:TH.shadow,padding:14}}>
-    <div style={{fontWeight:700,fontSize:16,fontFamily:TH.heading,color:TH.text,marginBottom:4}}>All-time weight</div>
-    <div style={{fontSize:12,color:TH.textSec,marginBottom:10,lineHeight:1.5}}>
-      <div>Lowest <b>{low.y} kg</b> on {fmtDate(low.date)}</div>
-      <div>Highest <b>{high.y} kg</b> on {fmtDate(high.date)}</div></div>
-    <div style={{height:260}} role="img" aria-label={`All-time weight graph, ${sorted.length} weigh-ins. Lowest ${low.y} kg on ${fmtDate(low.date)}, highest ${high.y} kg on ${fmtDate(high.date)}, latest ${sorted[sorted.length-1].y} kg.`}><Line data={chartData} options={options} /></div>
-    <div style={{display:'flex',alignItems:'center',gap:6,fontSize:11,color:TH.textSec,marginTop:8}}><span style={{width:18,height:0,borderTop:`2px dotted ${TH.border}`}} />6+ months with no weigh-ins</div>
+    <div style={{fontWeight:700,fontSize:16,fontFamily:TH.heading,color:TH.text,marginBottom:10}}>Weight — {title}</div>
+    <div role="group" aria-label="Graph period" style={{display:'flex',flexWrap:'wrap',gap:8,marginBottom:12}}>
+      {WEIGHT_PERIODS.map(p=>(<button key={p.key} aria-pressed={period===p.key} onClick={()=>setPeriod(p.key)} style={chip(period===p.key)}>{p.label}</button>))}
+      <button aria-pressed={period==='custom'} onClick={openCustom} style={{...chip(period==='custom'),...(period==='custom'?{}:{background:TH.pink})}}>Custom</button>
+    </div>
+    {period==='custom'&&(<div style={{display:'flex',gap:10,marginBottom:12}}>
+      <label style={dateLabel}><span style={{display:'block',marginBottom:4}}>From</span><input type="date" value={from} max={end} onChange={e=>setFrom(e.target.value)} style={dateStyle} /></label>
+      <label style={dateLabel}><span style={{display:'block',marginBottom:4}}>To</span><input type="date" value={to} max={end} onChange={e=>setTo(e.target.value)} style={dateStyle} /></label>
+    </div>)}
+    {body}
   </div>);
 }
 
@@ -1231,7 +1283,7 @@ function WeightTab({ year,month }) {
       <div style={{display:'flex',alignItems:'center',gap:6,fontSize:12,color:TH.textSec}}><div style={{width:12,height:12,borderRadius:3,background:HEAT.red,border:`2px solid ${TH.border}`}}/>Up</div></div>
     {monthSorted.length>=2&&(<div><div style={{fontSize:12,color:TH.textMuted,marginBottom:8,fontWeight:500}}>Weight trend</div>
       <div style={{height:180}}><Line data={{labels,datasets:[{data:chartData,borderColor:TH.border,backgroundColor:'rgba(133,210,255,0.35)',borderWidth:3,pointRadius:4,pointBackgroundColor:TH.blue,pointBorderColor:TH.border,pointBorderWidth:2,pointStyle:'rect',tension:0,fill:true,spanGaps:true}]}} options={darkChartOpts({yTicks:{callback:v=>`${v}kg`}})} /></div></div>)}
-    <AllTimeWeightChart refreshKey={refreshKey} />
+    <WeightHistoryChart refreshKey={refreshKey} />
     {modal&&(<Modal title={`Log weight — ${fmtDate(modal)}`} onClose={()=>setModal(null)}>
       <div style={{display:'flex',flexDirection:'column',gap:12}}>
         <div><label style={{fontSize:12,color:TH.textSec,display:'block',marginBottom:4,fontWeight:500}}>Weight (kg)</label>
