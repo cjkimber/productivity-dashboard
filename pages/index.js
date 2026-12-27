@@ -501,7 +501,6 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged,onStartWorkout,init
         {w.emoji ? <span style={{ fontSize:14,lineHeight:1 }}>{w.emoji}</span> : <div style={{ width:12,height:12,borderRadius:3,background:w.color,border:`2px solid ${TH.border}` }} />}
         <span style={{ fontWeight:700,color:TH.text }}>{w.key}</span> {w.label}</div>))}
       <div style={{ display:'flex',alignItems:'center',gap:6,fontSize:12,color:TH.textSec,background:TH.card,border:`2px solid ${TH.border}`,borderRadius:8,padding:'4px 8px',fontWeight:500 }}><span>🏅</span> AM session</div>
-      <div style={{ display:'flex',alignItems:'center',gap:6,fontSize:12,color:TH.textSec,background:TH.card,border:`2px solid ${TH.border}`,borderRadius:8,padding:'4px 8px',fontWeight:500 }}><span style={{ width:9,height:9,borderRadius:'50%',background:'#fff',border:`2px solid ${TH.border}`,boxSizing:'border-box' }} /> Not filled in yet</div>
     </div>
 
     {/* Day summary — shown when a day already has one or both sessions */}
