@@ -1102,13 +1102,6 @@ function ExerciseHistory() {
   const [logs,setLogs] = useState([]); const [filterType,setFilterType] = useState('exercise');
   const [selectedBP,setSelectedBP] = useState('L'); const [selectedEx,setSelectedEx] = useState('');
   useEffect(() => { fetch('/api/exercise-log').then(r=>r.json()).then(data => { setLogs(data.filter(d => !d.noData).sort((a,b) => b.date.localeCompare(a.date))); }); }, []);
-  const [workouts,setWorkouts] = useState(null);
-  useEffect(() => { fetch('/api/workouts').then(r=>r.json()).then(setWorkouts); }, []);
-  // All-time calendar totals per type, highest first. Injured days and future dates aren't workouts done.
-  const showTotals = filterType==='exercise' && !selectedEx;
-  const totals = WORKOUT_TYPES.filter(w => w.key!=='INJ')
-    .map(w => ({...w,count:(workouts||[]).filter(e => e.type===w.key && e.date<=todayStr()).length}))
-    .filter(w => w.count>0).sort((a,b) => b.count-a.count);
   const allExercises = [...new Set(logs.flatMap(l => (l.exercises||[]).map(e => e.name)))].sort();
   const filtered = filterType==='bodypart' ? logs.filter(l => l.workoutType===selectedBP) : logs.filter(l => (l.exercises||[]).some(e => e.name===selectedEx));
   const volumeSeries = (filterType==='exercise' && selectedEx) ? [...logs]
@@ -1154,12 +1147,7 @@ function ExerciseHistory() {
       {excludedHighSetCount>0 && (<div style={{fontSize:11,color:TH.textMuted,marginTop:6,textAlign:'center'}}>{excludedHighSetCount} session{excludedHighSetCount>1?'s':''} with 4+ sets excluded for a fair comparison</div>)}
     </div>)}
     {filterType==='exercise' && selectedEx && volumeSeries.length===1 && (<div style={{textAlign:'center',padding:'0.5rem 0 1rem',color:TH.textMuted,fontSize:12}}>Log one more session to see the volume trend</div>)}
-    {showTotals && totals.map(w => (<div key={w.key} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',marginBottom:8,background:TH.card,border:`2px solid ${TH.border}`,borderRadius:TH.radiusSm}}>
-      <span style={{width:30,height:30,borderRadius:8,background:w.color,border:`2px solid ${TH.border}`,boxSizing:'border-box',display:'flex',alignItems:'center',justifyContent:'center',color:w.textColor,fontSize:12,fontWeight:700,flexShrink:0}}>{w.key}</span>
-      <span style={{flex:1,fontSize:14,fontWeight:500,color:TH.text}}>{w.label}</span>
-      <span style={{fontSize:14,fontWeight:700,color:TH.text}}>{w.count} workout{w.count===1?'':'s'}</span>
-    </div>))}
-    {(showTotals ? workouts && totals.length===0 : filtered.length===0) && <div style={{textAlign:'center',padding:'2.5rem',color:TH.textMuted,fontSize:14}}>No data yet</div>}
+    {filtered.length===0 && <div style={{textAlign:'center',padding:'2.5rem',color:TH.textMuted,fontSize:14}}>{filterType==='exercise'&&!selectedEx?'Pick an exercise to see your history':'No data yet'}</div>}
     {filtered.map(log=>renderRow(log))}
   </div>);
 }
@@ -1788,12 +1776,227 @@ function CrossTrainerTab({ logs }) {
 // Rowing tab retired (Nov 2026) — RowingTab component, /api/rowing and /api/rowing-import are kept
 // and all rowing data stays in MongoDB. To bring it back, add {key:'rowing',label:'Rowing'} to GYM_TABS
 // and the matching render line in GymSection.
-const GYM_TABS=[{key:'calendar',label:'Calendar'},{key:'history',label:'History'},{key:'weight',label:'Weight'},{key:'xtrainer',label:'X Trainer'}];
+// ─── STATS: WORKOUT COUNT ───────────────────────────────────────────────────
+// All-time calendar totals per type, highest first. Injured days and future dates aren't workouts done.
+function WorkoutCount() {
+  const [workouts,setWorkouts] = useState(null); const [error,setError] = useState(false);
+  useEffect(() => { apiCall('/api/workouts').then(setWorkouts).catch(() => setError(true)); }, []);
+  if (error) return <StatsMessage>Couldn't load your workouts. Check your connection and try again.</StatsMessage>;
+  if (!workouts) return <StatsMessage>Loading…</StatsMessage>;
+  const totals = WORKOUT_TYPES.filter(w => w.key!=='INJ')
+    .map(w => ({...w,count:workouts.filter(e => e.type===w.key && e.date<=todayStr()).length}))
+    .filter(w => w.count>0).sort((a,b) => b.count-a.count);
+  if (totals.length===0) return <StatsMessage>No data yet</StatsMessage>;
+  return (<div>
+    {totals.map(w => (<div key={w.key} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',marginBottom:8,background:TH.card,border:`2px solid ${TH.border}`,borderRadius:TH.radiusSm}}>
+      <span style={{width:30,height:30,borderRadius:8,background:w.color,border:`2px solid ${TH.border}`,boxSizing:'border-box',display:'flex',alignItems:'center',justifyContent:'center',color:w.textColor,fontSize:12,fontWeight:700,flexShrink:0}}>{w.key}</span>
+      <span style={{flex:1,fontSize:14,fontWeight:500,color:TH.text}}>{w.label}</span>
+      <span style={{fontSize:14,fontWeight:700,color:TH.text}}>{w.count} workout{w.count===1?'':'s'}</span>
+    </div>))}
+  </div>);
+}
+
+// ─── STATS: SHARED HELPERS ──────────────────────────────────────────────────
+async function apiCall(url,method='GET',body) {
+  const res = await fetch(url, body ? { method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body) } : { method });
+  if (!res.ok) throw new Error(`${method} ${url} failed: ${res.status}`);
+  return res.json();
+}
+function StatsMessage({ children }) { return <div role="status" style={{textAlign:'center',padding:'2.5rem 1rem',color:TH.textMuted,fontSize:14}}>{children}</div>; }
+function StatsError({ children }) { return <div role="alert" style={{background:TH.red,border:`2px solid ${TH.border}`,borderRadius:TH.radiusSm,padding:'10px 14px',marginBottom:'1rem',fontSize:13,fontWeight:600}}>{children}</div>; }
+function LegendSwatch({ color,label }) {
+  return (<div style={{display:'flex',alignItems:'center',gap:6,fontSize:12,color:TH.textSec}}>
+    <div style={{width:14,height:14,borderRadius:3,background:color,border:`2px solid ${TH.border}`,boxSizing:'border-box'}} />{label}</div>);
+}
+const EMPTY_CELL = { border:`2px solid ${TH.borderSoft}`,color:TH.textMuted };
+
+// ─── STATS: FOOTWORK ────────────────────────────────────────────────────────
+// Foot massage log. Tap a day to mark it done, tap again to undo.
+function FootworkTab({ year,month }) {
+  const [done,setDone] = useState(null); const [error,setError] = useState('');
+  const saving = useRef(new Set());
+  useEffect(() => {
+    apiCall('/api/footwork').then(d => setDone(new Set(d.map(e => e.date))))
+      .catch(() => setError("Couldn't load your footwork. Check your connection and try again."));
+  }, []);
+  function mark(date,on) { setDone(prev => { const next = new Set(prev); if (on) next.add(date); else next.delete(date); return next; }); }
+  async function toggle(date) {
+    if (!done || date>todayStr() || saving.current.has(date)) return;
+    const on = !done.has(date);
+    saving.current.add(date); setError(''); mark(date,on);
+    try { await apiCall('/api/footwork',on?'POST':'DELETE',{ date }); }
+    catch (e) { mark(date,!on); setError("That didn't save. Check your connection and try again."); }
+    saving.current.delete(date);
+  }
+  if (!done) return error ? <StatsError>{error}</StatsError> : <StatsMessage>Loading…</StatsMessage>;
+  const count = [...done].filter(d => d.startsWith(`${year}-${pad(month+1)}-`)).length;
+  return (<div>
+    {error && <StatsError>{error}</StatsError>}
+    <div style={{marginBottom:'1.5rem'}}><StatCard bg={TH.success} label="Footwork done" value={`${count}`} sub={`day${count===1?'':'s'} this month`} /></div>
+    <CalendarGrid year={year} month={month} onDayClick={toggle}
+      getCellStyle={(day,date) => done.has(date) ? { background:TH.success,color:TH.text,fontWeight:700 } : EMPTY_CELL} />
+    <div style={{fontSize:12,color:TH.textSec}}>Tap a day to mark it done. Tap it again to undo.</div>
+  </div>);
+}
+
+// ─── STATS: STRETCHING ──────────────────────────────────────────────────────
+// The running timer is kept in localStorage as { date,part,startedAt }, so it carries on
+// when the phone locks or the page is closed. Only one half can be timed at once.
+const STRETCH_PARTS = [{ key:'upper',label:'Upper body',color:TH.blue },{ key:'lower',label:'Lower body',color:'#FFB069' }];
+const STRETCH_TIMER_KEY = 'stretchTimer';
+function readStretchTimer() {
+  try {
+    const t = JSON.parse(localStorage.getItem(STRETCH_TIMER_KEY));
+    return t && t.date && t.startedAt && STRETCH_PARTS.some(p => p.key===t.part) ? t : null;
+  } catch (e) { return null; }
+}
+function writeStretchTimer(t) {
+  try { if (t) localStorage.setItem(STRETCH_TIMER_KEY,JSON.stringify(t)); else localStorage.removeItem(STRETCH_TIMER_KEY); } catch (e) {}
+}
+function timerSecs(t) { return Math.max(0,Math.round((Date.now()-t.startedAt)/1000)); }
+function fmtSecs(total) {
+  const h = Math.floor(total/3600), m = Math.floor((total%3600)/60), s = total%60;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function StretchPartCard({ part,secs,runningSecs,busy,onStart,onStop,onSaveTime }) {
+  const [mins,setMins] = useState(''); const [rest,setRest] = useState('');
+  useEffect(() => { setMins(secs?String(Math.floor(secs/60)):''); setRest(secs?pad(secs%60):''); }, [secs]);
+  const typed = (parseInt(mins,10)||0)*60 + (parseInt(rest,10)||0);
+  const running = runningSecs!==null;
+  const field = { ...inputStyle,width:58,fontSize:18,fontWeight:700 };
+  return (<div style={{background:TH.card,border:`2px solid ${TH.border}`,borderRadius:TH.radiusSm,padding:12}}>
+    <div style={{display:'flex',alignItems:'center',gap:8,fontSize:14,fontWeight:700,marginBottom:10}}>
+      <span style={{width:14,height:14,borderRadius:3,background:part.color,border:`2px solid ${TH.border}`,boxSizing:'border-box'}} />{part.label}</div>
+    <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10}}>
+      {running ? <span style={{fontSize:28,fontWeight:700,fontFamily:TH.heading,fontVariantNumeric:'tabular-nums'}}>{fmtSecs(secs+runningSecs)}</span>
+        : (<div style={{display:'flex',alignItems:'center',gap:5}}>
+          <input type="text" inputMode="numeric" aria-label={`${part.label} minutes`} placeholder="0" value={mins} onChange={e => setMins(e.target.value.replace(/\D/g,'').slice(0,3))} style={field} />
+          <span style={{fontWeight:700}}>:</span>
+          <input type="text" inputMode="numeric" aria-label={`${part.label} seconds`} placeholder="00" value={rest} onChange={e => setRest(e.target.value.replace(/\D/g,'').slice(0,2))} style={field} /></div>)}
+      {running ? <Btn variant="danger" onClick={onStop}>{busy?'Saving…':'Stop'}</Btn>
+        : typed!==secs ? <Btn onClick={() => onSaveTime(typed)}>Save time</Btn>
+        : <Btn onClick={onStart} style={{background:TH.success}}>{secs?'Add more':'Start'}</Btn>}
+    </div></div>);
+}
+
+function StretchingTab({ year,month }) {
+  const [entries,setEntries] = useState(null); const [error,setError] = useState('');
+  const [day,setDay] = useState(null); const [timer,setTimer] = useState(readStretchTimer);
+  const [busy,setBusy] = useState(false); const [,tick] = useState(0);
+  useEffect(() => {
+    apiCall('/api/stretching').then(d => setEntries(Object.fromEntries(d.map(e => [e.date,e]))))
+      .catch(() => setError("Couldn't load your stretching. Check your connection and try again."));
+  }, []);
+  useEffect(() => { if (!timer) return; const id = setInterval(() => tick(n => n+1),1000); return () => clearInterval(id); }, [timer]);
+
+  function changeTimer(t) { setTimer(t); writeStretchTimer(t); }
+  const entryFor = date => entries[date] || { date,upper:false,lower:false,upperSecs:0,lowerSecs:0 };
+  // Saves first and only then updates the screen, so what's shown is always what's stored.
+  async function save(next) {
+    if (busy) return false;
+    setBusy(true); setError('');
+    try {
+      const logged = next.upper || next.lower;
+      await apiCall('/api/stretching',logged?'POST':'DELETE',next);
+      setEntries(prev => { const all = { ...prev }; if (logged) all[next.date] = next; else delete all[next.date]; return all; });
+      return true;
+    } catch (e) { setError("That didn't save. Check your connection and try again."); return false; }
+    finally { setBusy(false); }
+  }
+  async function stopTimer() {
+    const cur = entryFor(timer.date);
+    const ok = await save({ ...cur,[timer.part]:true,[`${timer.part}Secs`]:cur[`${timer.part}Secs`]+timerSecs(timer) });
+    if (ok) changeTimer(null); // a failed save leaves it running, so the time isn't lost
+    return ok;
+  }
+  async function startTimer(part) {
+    if (busy || (timer && !(await stopTimer()))) return;
+    changeTimer({ date:day,part,startedAt:Date.now() });
+  }
+  async function choose(upper,lower) {
+    const cur = entryFor(day); const keep = { upper,lower };
+    const dropped = STRETCH_PARTS.filter(p => !keep[p.key]);
+    const running = !!timer && timer.date===day && !keep[timer.part];
+    const lost = dropped.filter(p => cur[`${p.key}Secs`]>0 || (running && timer.part===p.key));
+    if (lost.length && !window.confirm(`This removes the ${lost.map(p => p.label.toLowerCase()).join(' and ')} time for this day. Carry on?`)) return;
+    const ok = await save({ date:day,upper,lower,upperSecs:upper?cur.upperSecs:0,lowerSecs:lower?cur.lowerSecs:0 });
+    if (ok && running) changeTimer(null);
+  }
+
+  if (!entries) return error ? <StatsError>{error}</StatsError> : <StatsMessage>Loading…</StatsMessage>;
+  const monthEntries = Object.values(entries).filter(e => e.date.startsWith(`${year}-${pad(month+1)}-`));
+  const both = monthEntries.filter(e => e.upper && e.lower).length;
+  const upperOnly = monthEntries.filter(e => e.upper && !e.lower).length;
+  const lowerOnly = monthEntries.filter(e => e.lower && !e.upper).length;
+  const sumSecs = key => monthEntries.reduce((sum,e) => sum+e[key],0);
+  const cur = day && entryFor(day);
+  return (<div>
+    {error && !day && <StatsError>{error}</StatsError>}
+    {timer && (<div style={{display:'flex',alignItems:'center',gap:12,background:STRETCH_PARTS.find(p => p.key===timer.part).color,border:`3px solid ${TH.border}`,borderRadius:TH.radiusSm,boxShadow:TH.shadowSm,padding:'10px 14px',marginBottom:'1.25rem'}}>
+      <div style={{flex:1,minWidth:0}}>
+        <div style={{fontSize:12,fontWeight:700}}>{STRETCH_PARTS.find(p => p.key===timer.part).label} · {shortDate(timer.date)}</div>
+        <div style={{fontSize:24,fontWeight:700,fontFamily:TH.heading,fontVariantNumeric:'tabular-nums'}}>{fmtSecs(timerSecs(timer))}</div></div>
+      <Btn variant="secondary" onClick={stopTimer}>{busy?'Saving…':'Stop'}</Btn></div>)}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:8,marginBottom:12}}>
+      <StatCard bg={TH.yellow} label="Days" value={`${monthEntries.length}`} />
+      <StatCard bg={TH.blue} label="Upper" value={`${upperOnly}`} />
+      <StatCard bg="#FFB069" label="Lower" value={`${lowerOnly}`} />
+      <StatCard label="Both" value={`${both}`} /></div>
+    <div style={{fontSize:13,color:TH.textSec,marginBottom:'1.25rem'}}>Time this month: upper {fmtSecs(sumSecs('upperSecs'))}, lower {fmtSecs(sumSecs('lowerSecs'))}</div>
+    <CalendarGrid year={year} month={month} onDayClick={date => { if (date<=todayStr()) { setError(''); setDay(date); } }}
+      getCellStyle={(d,date) => {
+        const e = entries[date]; if (!e) return EMPTY_CELL;
+        const secs = e.upperSecs+e.lowerSecs;
+        const base = { color:TH.text,fontWeight:700,bottomLabel:secs?`${Math.max(1,Math.round(secs/60))}m`:undefined };
+        if (e.upper && e.lower) return { ...base,splitBg:STRETCH_PARTS.map(p => p.color) };
+        return { ...base,background:STRETCH_PARTS[e.upper?0:1].color };
+      }} />
+    <div style={{display:'flex',flexWrap:'wrap',gap:12}}>
+      {STRETCH_PARTS.map(p => <LegendSwatch key={p.key} color={p.color} label={p.label} />)}
+      <LegendSwatch color={`linear-gradient(135deg,${TH.blue} 50%,#FFB069 50%)`} label="Both" /></div>
+    {day && (<Modal title={`Stretching — ${fmtDate(day)}`} onClose={() => setDay(null)}>
+      {error && <StatsError>{error}</StatsError>}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:14}}>
+        {[['Upper',true,false,TH.blue],['Lower',false,true,'#FFB069'],['Both',true,true,TH.yellow]].map(([label,u,l,color]) => {
+          const on = cur.upper===u && cur.lower===l;
+          return <Btn key={label} variant="secondary" onClick={() => { if (!on) choose(u,l); }} style={{padding:'12px 6px',background:on?color:'#fff',boxShadow:on?TH.shadowXs:'none'}}>{on?'✓ ':''}{label}</Btn>;
+        })}</div>
+      <div style={{display:'flex',flexDirection:'column',gap:10}}>
+        {STRETCH_PARTS.map(p => (<StretchPartCard key={p.key} part={p} secs={cur[`${p.key}Secs`]} busy={busy}
+          runningSecs={timer && timer.date===day && timer.part===p.key ? timerSecs(timer) : null}
+          onStart={() => startTimer(p.key)} onStop={stopTimer}
+          onSaveTime={secs => save({ ...cur,[p.key]:true,[`${p.key}Secs`]:secs })} />))}
+        {(cur.upper || cur.lower) && <Btn variant="danger" onClick={() => choose(false,false)}>Remove entry</Btn>}
+      </div></Modal>)}
+  </div>);
+}
+
+// ─── STATS TAB ──────────────────────────────────────────────────────────────
+// A list of bars, each opening its own page. `monthly` pages use the month arrows.
+const STATS_PAGES = [
+  { key:'weight',label:'Weight',color:TH.yellow,monthly:true },
+  { key:'stretching',label:'Stretching',color:TH.blue,monthly:true },
+  { key:'footwork',label:'Footwork',color:TH.success,monthly:true },
+  { key:'count',label:'Workout count',color:'#FFB069',monthly:false },
+];
+function StatsMenu({ onOpen }) {
+  const timing = !!readStretchTimer();
+  return (<div style={{display:'flex',flexDirection:'column',gap:14}}>
+    {STATS_PAGES.map(p => (<button key={p.key} onClick={() => onOpen(p.key)} style={{display:'flex',alignItems:'center',justifyContent:'space-between',width:'100%',padding:'18px 18px',background:p.color,border:`3px solid ${TH.border}`,borderRadius:TH.radiusSm,boxShadow:TH.shadowSm,fontSize:17,fontWeight:700,fontFamily:TH.heading,color:TH.text,cursor:'pointer',textAlign:'left'}}>
+      <span>{p.label}{p.key==='stretching' && timing && <span style={{fontSize:12,marginLeft:10}}>Timer running</span>}</span>
+      <span aria-hidden="true" style={{fontSize:22,lineHeight:1}}>&#8250;</span></button>))}
+  </div>);
+}
+
+const GYM_TABS=[{key:'calendar',label:'Calendar'},{key:'history',label:'History'},{key:'stats',label:'Stats'},{key:'xtrainer',label:'X Trainer'}];
 function GymSection() {
   const now=new Date(); const [tab,setTab]=useState('calendar'); const [year,setYear]=useState(now.getFullYear()); const [month,setMonth]=useState(now.getMonth());
   const [logs,setLogs]=useState(null);
   const [logging,setLogging]=useState(null); // workout being logged: {date,type,slot}
   const [reopenDay,setReopenDay]=useState(null);
+  const [statsKey,setStatsKey]=useState(null); // open page within Stats, null = the list of bars
+  const statsPage=tab==='stats'?STATS_PAGES.find(p=>p.key===statsKey):null;
 
   useEffect(()=>{ fetchLogs(); },[]);
   async function exitLogging(day){ try { await fetchLogs(); } catch(e) {} setReopenDay(day||null); setLogging(null); }
@@ -1804,15 +2007,22 @@ function GymSection() {
   const monthLabel=new Date(year,month).toLocaleString('default',{month:'long',year:'numeric'});
   return (<div>
     <nav aria-label="Gym sections" style={{display:'flex',gap:4,marginBottom:'1.5rem',background:TH.card,borderRadius:TH.radiusSm,padding:5,border:`3px solid ${TH.border}`,boxShadow:TH.shadowSm}}>
-      {GYM_TABS.map(t=>(<button key={t.key} onClick={()=>{setTab(t.key);setLogging(null);setReopenDay(null);fetchLogs();}} style={{flex:1,minWidth:0,padding:'10px 0',background:tab===t.key?TH.pink:'transparent',border:tab===t.key?`2px solid ${TH.border}`:'2px solid transparent',borderRadius:9,color:TH.text,fontWeight:tab===t.key?700:600,fontSize:13,cursor:'pointer',fontFamily:'inherit',whiteSpace:'nowrap'}}>{t.label}</button>))}</nav>
-    {((tab==='calendar'&&!logging)||tab==='weight')&&(<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'1.25rem'}}>
+      {GYM_TABS.map(t=>(<button key={t.key} onClick={()=>{setTab(t.key);setStatsKey(null);setLogging(null);setReopenDay(null);fetchLogs();}} style={{flex:1,minWidth:0,padding:'10px 0',background:tab===t.key?TH.pink:'transparent',border:tab===t.key?`2px solid ${TH.border}`:'2px solid transparent',borderRadius:9,color:TH.text,fontWeight:tab===t.key?700:600,fontSize:13,cursor:'pointer',fontFamily:'inherit',whiteSpace:'nowrap'}}>{t.label}</button>))}</nav>
+    {statsPage&&(<div style={{display:'flex',alignItems:'center',gap:14,marginBottom:'1.25rem'}}>
+      <Btn variant="secondary" onClick={()=>setStatsKey(null)} style={{padding:'8px 14px'}}>&#8249; Back</Btn>
+      <h2 style={{margin:0,fontWeight:700,fontSize:22,fontFamily:TH.heading,color:TH.text}}>{statsPage.label}</h2></div>)}
+    {((tab==='calendar'&&!logging)||(statsPage&&statsPage.monthly))&&(<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'1.25rem'}}>
       <button onClick={prevMonth} style={{background:TH.card,border:`2px solid ${TH.border}`,borderRadius:10,padding:'8px 16px',fontSize:18,fontWeight:700,color:TH.text,cursor:'pointer',boxShadow:TH.shadowXs}}>&#8249;</button>
       <span style={{fontWeight:700,fontSize:20,fontFamily:TH.heading,color:TH.text}}>{monthLabel}</span>
       <button onClick={nextMonth} style={{background:TH.card,border:`2px solid ${TH.border}`,borderRadius:10,padding:'8px 16px',fontSize:18,fontWeight:700,color:TH.text,cursor:'pointer',boxShadow:TH.shadowXs}}>&#8250;</button></div>)}
     {tab==='calendar'&&!logging&&<GymCalendar year={year} month={month} externalLogs={logs} onLogsChanged={fetchLogs} onStartWorkout={setLogging} initialDay={reopenDay} />}
     {tab==='calendar'&&logging&&<GymLog workout={logging} onExit={exitLogging} />}
     {tab==='history'&&<ExerciseHistory />}
-    {tab==='weight'&&<WeightTab year={year} month={month} />}
+    {tab==='stats'&&!statsPage&&<StatsMenu onOpen={setStatsKey} />}
+    {statsPage&&statsKey==='weight'&&<WeightTab year={year} month={month} />}
+    {statsPage&&statsKey==='stretching'&&<StretchingTab year={year} month={month} />}
+    {statsPage&&statsKey==='footwork'&&<FootworkTab year={year} month={month} />}
+    {statsPage&&statsKey==='count'&&<WorkoutCount />}
     {tab==='xtrainer'&&<CrossTrainerTab logs={logs||[]} />}
   </div>);
 }
