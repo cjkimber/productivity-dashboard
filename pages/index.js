@@ -310,6 +310,7 @@ function CalendarGrid({ year,month,getCellStyle,onDayClick }) {
       style={{ aspectRatio:'1',borderRadius:8,border:s.border||`2px solid ${TH.border}`,boxSizing:'border-box',background:isSplit?'transparent':(s.background||TH.card),display:'flex',alignItems:'center',justifyContent:'center',fontSize:13,color:s.color||TH.textMuted,fontWeight:s.fontWeight||600,cursor:'pointer',position:'relative',overflow:'hidden',opacity:clickable?1:0.45,boxShadow:isToday?TH.shadowXs:'none',transform:isToday?'translate(-1px,-1px)':'none',outline:isToday&&s.border?`2px solid ${TH.border}`:'none',outlineOffset:-2 }}>
       {isSplit && (<svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position:'absolute',inset:0,width:'100%',height:'100%' }}>
         <polygon points="0,0 100,0 0,100" fill={s.splitBg[0]} /><polygon points="100,0 100,100 0,100" fill={s.splitBg[1]} /></svg>)}
+      {s.unfinished && <span aria-label="Not filled in yet" style={{ position:'absolute',top:3,right:3,width:9,height:9,borderRadius:'50%',background:'#fff',border:`2px solid ${TH.border}`,boxSizing:'border-box',zIndex:3 }} />}
       {s.overlayEmoji ? (
         <svg viewBox="0 0 100 100" style={{ position:'absolute',inset:0,width:'100%',height:'100%',zIndex:2 }}>
           <text x="50" y="52" textAnchor="middle" dominantBaseline="central" fontSize="88">{s.overlayEmoji}</text>
@@ -344,12 +345,17 @@ function CalendarGrid({ year,month,getCellStyle,onDayClick }) {
 }
 
 // ─── GYM CALENDAR ───────────────────────────────────────────────────────────
-function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
+function GymCalendar({ year,month,externalLogs,onLogsChanged,onStartWorkout,initialDay }) {
   const [data,setData] = useState([]);
-  const [logs,setLogs] = useState([]);
+  const [dataFor,setDataFor] = useState(null); // which month `data` was loaded for
+  const [logs,setLogs] = useState(null); // null until loaded
+  const [drafts,setDrafts] = useState([]);
+  const [saving,setSaving] = useState(false);
+  const [saveFailed,setSaveFailed] = useState(false);
+  const refreshId = useRef(0);
   const [modal,setModal] = useState(null);
   const [modalSlot,setModalSlot] = useState(null); // null = free choice (fresh day); 'primary'|'secondary' = restricted picker
-  const [summaryModal,setSummaryModal] = useState(null); // dateStr — shown when the day already has ≥1 session
+  const [summaryModal,setSummaryModal] = useState(initialDay||null); // dateStr — shown when the day already has ≥1 session
   const [detailModal,setDetailModal] = useState(null);
   const [detailSlot,setDetailSlot] = useState('primary');
   const [form,setForm] = useState({ type:'L' });
@@ -366,24 +372,45 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
   const byDate = {};
   data.forEach(d => { const slot = d.slot||slotForType(d.type); if(!byDate[d.date]) byDate[d.date]={}; byDate[d.date][slot]=d; });
   const logByDate = {};
-  (externalLogs||logs).forEach(l => { const slot = l.sessionSlot||'primary'; if(!logByDate[l.date]) logByDate[l.date]={}; logByDate[l.date][slot]=l; });
+  // Until both have loaded, a logged day could look empty or unfinished, so
+  // days can't be opened (picking a type would replace what's already there).
+  const logsReady = !!(externalLogs||logs);
+  const ready = logsReady && dataFor===`${year}-${month}`;
+  (externalLogs||logs||[]).forEach(l => { const slot = l.sessionSlot||'primary'; if(!logByDate[l.date]) logByDate[l.date]={}; logByDate[l.date][slot]=l; });
 
   function refreshData() {
     const prevMonth0 = month===0?11:month-1; const prevYear = month===0?year-1:year;
     const nextMonth0 = month===11?0:month+1; const nextYear = month===11?year+1:year;
+    const id = ++refreshId.current; const key = `${year}-${month}`;
     Promise.all([
       fetch(`/api/workouts?year=${year}&month=${month+1}`).then(r=>r.json()),
       fetch(`/api/workouts?year=${prevYear}&month=${prevMonth0+1}`).then(r=>r.json()),
       fetch(`/api/workouts?year=${nextYear}&month=${nextMonth0+1}`).then(r=>r.json()),
-    ]).then(([cur,prev,next]) => setData([...prev,...cur,...next]));
+    ]).then(([cur,prev,next]) => { if(id!==refreshId.current) return; setData([...prev,...cur,...next]); setDataFor(key); });
     fetch('/api/exercise-log').then(r=>r.json()).then(setLogs);
+    fetch('/api/exercise-draft').then(r=>r.json()).then(setDrafts);
     if (onLogsChanged) onLogsChanged();
   }
 
-  async function save() {
-    await fetch('/api/workouts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:modal,type:form.type})});
+  // Tapping a type saves it to the day and goes straight into logging it.
+  // Future days and Injured have nothing to log yet, so they're only saved.
+  async function chooseType(type) {
+    if (saving) return;
+    const date = modal;
+    setSaving(true); setSaveFailed(false);
+    try {
+      const res = await fetch('/api/workouts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date,type})});
+      if (!res.ok) throw new Error('save failed');
+    } catch(e) { setSaving(false); setSaveFailed(true); return; }
+    setSaving(false);
+    if (type!=='INJ' && date<=todayStr()) { onStartWorkout({date,type,slot:slotForType(type)}); return; }
     setModal(null); setModalSlot(null); setSummaryModal(null); refreshData();
   }
+  async function markNoData(date,entry,slot) {
+    await fetch('/api/exercise-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date,workoutType:entry.type,sessionSlot:slot,noData:true,exercises:[]})});
+    setSummaryModal(null); refreshData();
+  }
+  function isInProgress(dateStr,slot,type) { return drafts.some(d => isDraftFor(d,dateStr,slot,type) && draftHasContent(d)); }
   async function remove() {
     const slot = modalSlot || slotForType(form.type);
     await fetch('/api/workouts',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:modal,slot})});
@@ -412,14 +439,22 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
     setDetailModal(null); setEditSession(null); setEditing(false); refreshData();
   }
   function openDay(dateStr) {
-    const entries = byDate[dateStr] || {};
+    if (!ready) return;
+    const entries = byDate[dateStr] || {}; setSaveFailed(false);
     if (!entries.primary && !entries.secondary) {
       setForm({type:orderedWorkoutTypes(data,dateStr)[0].key}); setModalSlot(null); setModal(dateStr); setMoveMode(false); setMoveDate('');
+      return;
+    }
+    // A day whose only workout is part-finished goes straight back into it
+    const slots = ['primary','secondary'].filter(k => entries[k]);
+    if (slots.length===1 && !logByDate[dateStr]?.[slots[0]] && isInProgress(dateStr,slots[0],entries[slots[0]].type)) {
+      onStartWorkout({date:dateStr,type:entries[slots[0]].type,slot:slots[0]});
       return;
     }
     setSummaryModal(dateStr);
   }
   function openTypePicker(dateStr, slot, defaultType) {
+    setSaveFailed(false);
     setForm({type:defaultType}); setModalSlot(slot); setModal(dateStr); setSummaryModal(null); setMoveMode(false); setMoveDate('');
   }
   function openDetailForSlot(dateStr, slot, edit) {
@@ -447,16 +482,17 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
         // Gym is closed every Christmas Day
         if (!primary && !secondary) return {border:`2px solid ${TH.borderSoft}`,color:TH.textMuted,borderRadius:TH.radiusSm,overlayEmoji:dateStr.endsWith('-12-25')?'🎅':null};
         const dayLogs = logByDate[dateStr] || {};
+        const unfinished = logsReady && dateStr<=todayStr() && ['primary','secondary'].some(k => entries[k] && entries[k].type!=='INJ' && !dayLogs[k]);
         const isAM = !!(dayLogs.primary?.am || dayLogs.secondary?.am);
         if (primary && secondary) {
           const wtP = WORKOUT_TYPES.find(w => w.key===primary.type);
           const wtS = WORKOUT_TYPES.find(w => w.key===secondary.type);
-          return {splitBg:[wtP?.color||'#888',wtS?.color||'#888'],color:'#111111',borderRadius:TH.radiusSm,fontWeight:600,letter:`${primary.type}/${secondary.type}`,overlayEmoji:isAM?'🏅':null};
+          return {splitBg:[wtP?.color||'#888',wtS?.color||'#888'],color:'#111111',borderRadius:TH.radiusSm,fontWeight:600,letter:`${primary.type}/${secondary.type}`,overlayEmoji:isAM?'🏅':null,unfinished};
         }
         const entry = primary||secondary;
         const wt = WORKOUT_TYPES.find(w => w.key===entry.type);
         const overlayEmoji = wt?.emoji || (isAM ? '🏅' : null);
-        return {background:wt?.color||'#888',color:wt?.textColor||'#fff',borderRadius:TH.radiusSm,fontWeight:600,letter:entry.type,overlayEmoji};
+        return {background:wt?.color||'#888',color:wt?.textColor||'#fff',borderRadius:TH.radiusSm,fontWeight:600,letter:entry.type,overlayEmoji,unfinished};
       }}
       onDayClick={dateStr => openDay(dateStr)}
     />
@@ -465,10 +501,11 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
         {w.emoji ? <span style={{ fontSize:14,lineHeight:1 }}>{w.emoji}</span> : <div style={{ width:12,height:12,borderRadius:3,background:w.color,border:`2px solid ${TH.border}` }} />}
         <span style={{ fontWeight:700,color:TH.text }}>{w.key}</span> {w.label}</div>))}
       <div style={{ display:'flex',alignItems:'center',gap:6,fontSize:12,color:TH.textSec,background:TH.card,border:`2px solid ${TH.border}`,borderRadius:8,padding:'4px 8px',fontWeight:500 }}><span>🏅</span> AM session</div>
+      <div style={{ display:'flex',alignItems:'center',gap:6,fontSize:12,color:TH.textSec,background:TH.card,border:`2px solid ${TH.border}`,borderRadius:8,padding:'4px 8px',fontWeight:500 }}><span style={{ width:9,height:9,borderRadius:'50%',background:'#fff',border:`2px solid ${TH.border}`,boxSizing:'border-box' }} /> Not filled in yet</div>
     </div>
 
     {/* Day summary — shown when a day already has one or both sessions */}
-    {summaryModal && (<Modal title={`${fmtDate(summaryModal)}`} onClose={closeSummaryModal}>
+    {summaryModal && ready && (<Modal title={`${fmtDate(summaryModal)}`} onClose={closeSummaryModal}>
       <div style={{ display:'flex',flexDirection:'column',gap:14 }}>
         {['primary','secondary'].map(slot => {
           const entry = byDate[summaryModal]?.[slot];
@@ -491,7 +528,13 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
               {log?.am && <span style={{ fontSize:15 }}>🏅</span>}
             </div>
             {!log && (<>
-              <div style={{ fontSize:13,color:TH.textMuted,marginBottom:10 }}>Pending — record it in the Log tab</div>
+              {entry.type!=='INJ' && (<>
+                <div style={{ fontSize:13,color:TH.textMuted,marginBottom:10 }}>{isInProgress(summaryModal,slot,entry.type)?'Part-finished':summaryModal>todayStr()?'Planned':'Not filled in yet'}</div>
+                <div style={{ display:'flex',gap:8,marginBottom:8 }}>
+                  <Btn onClick={() => onStartWorkout({date:summaryModal,type:entry.type,slot})} style={{ flex:1,padding:'8px',fontSize:13 }}>{isInProgress(summaryModal,slot,entry.type)?'Carry on':'Start'}</Btn>
+                  <Btn onClick={() => markNoData(summaryModal,entry,slot)} variant="secondary" style={{ flex:1,padding:'8px',fontSize:13 }}>No data</Btn>
+                </div>
+              </>)}
               <div style={{ display:'flex',gap:8 }}>
                 <Btn onClick={() => openTypePicker(summaryModal, slot, entry.type)} variant="secondary" style={{ flex:1,padding:'8px',fontSize:13 }}>Change type</Btn>
                 <Btn onClick={async () => { await fetch('/api/workouts',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:summaryModal,slot})}); setSummaryModal(null); refreshData(); }} variant="danger" style={{ flex:1,padding:'8px',fontSize:13 }}>Remove</Btn>
@@ -523,14 +566,14 @@ function GymCalendar({ year,month,externalLogs,onLogsChanged }) {
           <div>
             <label style={{ fontSize:12,color:TH.textSec,display:'block',marginBottom:8,fontWeight:500 }}>Workout type</label>
             <div style={{ display:'flex',flexDirection:'column',gap:8 }}>
-              {orderedWorkoutTypes(data,modal).filter(w => !modalSlot || (modalSlot==='primary' ? GYM_LABEL_KEYS.includes(w.key) : CARDIO_KEYS.includes(w.key))).map(w => (<button key={w.key} onClick={() => setForm(f => ({...f,type:w.key}))}
-                style={{ display:'flex',alignItems:'center',gap:10,padding:'10px 14px',borderRadius:TH.radiusSm,border:`2px solid ${TH.border}`,background:form.type===w.key?w.color:TH.card,textAlign:'left',cursor:'pointer',fontFamily:'inherit',boxShadow:form.type===w.key?TH.shadowXs:'none',transform:form.type===w.key?'translate(-1px,-1px)':'none' }}>
+              {orderedWorkoutTypes(data,modal).filter(w => !modalSlot || (modalSlot==='primary' ? GYM_LABEL_KEYS.includes(w.key) : CARDIO_KEYS.includes(w.key))).map(w => (<button key={w.key} onClick={() => chooseType(w.key)} disabled={saving}
+                style={{ display:'flex',alignItems:'center',gap:10,padding:'10px 14px',borderRadius:TH.radiusSm,border:`2px solid ${TH.border}`,background:byDate[modal]?.[modalSlot]?.type===w.key?w.color:TH.card,opacity:saving?0.5:1,textAlign:'left',cursor:'pointer',fontFamily:'inherit',boxShadow:TH.shadowXs }}>
                 <span style={{ width:30,height:30,borderRadius:8,background:w.color,border:`2px solid ${TH.border}`,boxSizing:'border-box',display:'flex',alignItems:'center',justifyContent:'center',color:w.textColor,fontSize:w.emoji?16:12,fontWeight:700,flexShrink:0 }}>{w.emoji||w.key}</span>
-                <span style={{ fontSize:14,color:TH.text,fontWeight:form.type===w.key?700:500 }}>{w.label}</span>
+                <span style={{ fontSize:14,color:TH.text,fontWeight:600 }}>{w.label}</span>
               </button>))}
             </div>
           </div>
-          <Btn onClick={save}>Save</Btn>
+          {saveFailed && <div role="alert" style={{ fontSize:13,color:TH.text,background:TH.red,border:`2px solid ${TH.border}`,borderRadius:8,padding:'8px 12px' }}>That didn't save. Check your connection and tap it again.</div>}
           {modalSlot && byDate[modal]?.[modalSlot] && (<>
             <Btn onClick={() => {setMoveMode(true);setMoveDate(modal);}} variant="secondary">Move to different date</Btn>
             <Btn onClick={remove} variant="danger">Remove entry</Btn>
@@ -661,28 +704,26 @@ function sortInactiveByLastDone(list,logs,type) {
   });
   return (list||[]).map(i => ({...i,lastDone:last[i.exercise]||null})).sort((a,b) => (b.lastDone||'').localeCompare(a.lastDone||''));
 }
-function GymLog({ onSessionSaved }) {
-  const [workouts,setWorkouts] = useState([]); const [logged,setLogged] = useState([]); const [drafts,setDrafts] = useState([]);
+function isDraftFor(d,date,slot,type) { return d.date===date && (d.sessionSlot||'primary')===slot && (!d.workoutType || d.workoutType===type); }
+// True only if something was actually entered in the draft
+function draftHasContent(d) { return !!(d && ((d.exercises||[]).some(ex => exerciseHasData(ex) || hasNote(ex)) || d.sessionNotes || d.am || d.rowingValue || d.xtDuration || d.xtCalories)); }
+
+// Logs one workout, opened from the calendar. onExit(dateStr?) returns to the
+// calendar, reopening that day's pop-up if a date is passed.
+function GymLog({ workout,onExit }) {
+  const [logged,setLogged] = useState([]); const [drafts,setDrafts] = useState([]);
   const [session,setSession] = useState(null); const [inactive,setInactive] = useState({}); const [exerciseOrder,setExerciseOrder] = useState({});
   const [customExercises,setCustomExercises] = useState({});
-  const [showInactive,setShowInactive] = useState(false); const [inactiveBodyPart,setInactiveBodyPart] = useState(null);
-  useEffect(() => { loadAll(); }, []);
+  const [loaded,setLoaded] = useState(false); const [failed,setFailed] = useState(false); const opened = useRef(false);
+  useEffect(() => { window.scrollTo(0,0); loadAll().then(() => setLoaded(true)).catch(() => setFailed(true)); }, []);
+  useEffect(() => { if(!loaded||opened.current) return; opened.current=true; openSession(workout).catch(() => setFailed(true)); }, [loaded]);
   async function loadAll() {
-    // No month filter — /api/workouts returns every entry, so workouts on ANY past date appear here
-    const [wRes,lRes,dRes,iRes,oRes,cRes] = await Promise.all([fetch('/api/workouts'),fetch('/api/exercise-log'),fetch('/api/exercise-draft'),fetch('/api/inactive-exercises'),fetch('/api/exercise-order'),fetch('/api/custom-exercises')]);
-    const [w,l,d,i,o,c] = await Promise.all([wRes.json(),lRes.json(),dRes.json(),iRes.json(),oRes.json(),cRes.json()]);
-    setWorkouts(w); setLogged(l); setDrafts(d);
+    const [lRes,dRes,iRes,oRes,cRes] = await Promise.all([fetch('/api/exercise-log'),fetch('/api/exercise-draft'),fetch('/api/inactive-exercises'),fetch('/api/exercise-order'),fetch('/api/custom-exercises')]);
+    const [l,d,i,o,c] = await Promise.all([lRes.json(),dRes.json(),iRes.json(),oRes.json(),cRes.json()]);
+    setLogged(l); setDrafts(d);
     const iMap = {}; i.forEach(x => { if(!iMap[x.bodyPart]) iMap[x.bodyPart]=[]; iMap[x.bodyPart].push(x); }); setInactive(iMap);
     const oMap = {}; o.forEach(x => { oMap[x.bodyPart] = x.exercises; }); setExerciseOrder(oMap);
     const cMap = {}; c.forEach(x => { if(!cMap[x.bodyPart]) cMap[x.bodyPart]=[]; cMap[x.bodyPart].push(x); }); setCustomExercises(cMap);
-  }
-  const loggedKeys = new Set(logged.map(l => `${l.date}|${l.sessionSlot||'primary'}`));
-  const pending = workouts.filter(w => w.type!=='INJ' && !loggedKeys.has(`${w.date}|${w.slot||slotForType(w.type)}`)).sort((a,b) => b.date.localeCompare(a.date));
-
-  async function markNoData(workout) {
-    const slot = workout.slot||slotForType(workout.type);
-    await fetch('/api/exercise-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:workout.date,workoutType:workout.type,sessionSlot:slot,noData:true,exercises:[]})});
-    loadAll();
   }
   // Opening a weights session builds the exercise list from your LAST logged
   // session of the same type: exercises you did then are active; everything
@@ -709,11 +750,10 @@ function GymLog({ onSessionSaved }) {
   }
   async function openSession(workout) {
     const slot = workout.slot||slotForType(workout.type);
-    const draft = drafts.find(d => d.date===workout.date && (d.sessionSlot||'primary')===slot);
+    const draft = drafts.find(d => isDraftFor(d,workout.date,slot,workout.type));
     // Resume a draft only if something was actually entered in it; an empty
     // draft is rebuilt so it picks up the latest exercise rotation.
-    const draftHasContent = draft && ((draft.exercises||[]).some(ex => exerciseHasData(ex) || hasNote(ex)) || draft.sessionNotes || draft.am || draft.xtDuration || draft.xtCalories);
-    if (draftHasContent) { setSession(draft); return; }
+    if (draftHasContent(draft)) { setSession(draft); return; }
     const wt = WORKOUT_TYPES.find(w => w.key===workout.type);
     const savedOrder = exerciseOrder[workout.type]; const defaultList = DEFAULT_EXERCISES[workout.type]||[];
     const customList = (customExercises[workout.type]||[]).map(c => c.exercise);
@@ -728,15 +768,14 @@ function GymLog({ onSessionSaved }) {
     await loadAll();
     setSession({date:workout.date,workoutType:workout.type,workoutLabel:wt?.label||workout.type,sessionSlot:slot,am:false,exercises:activeExercises.map(name=>({name,sets:[{weight:'',reps:''},{weight:'',reps:''},{weight:'',reps:''}]}))});
   }
-  async function saveSession(sessionData,complete) {
+  async function saveSession(sessionData,complete,reopenDay) {
     if(complete){
       await fetch('/api/exercise-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...sessionData,noData:false})});
       await fetch('/api/exercise-draft',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:sessionData.date,sessionSlot:sessionData.sessionSlot||'primary'})});
-      setSession(null); loadAll(); if(onSessionSaved) onSessionSaved();
-    } else { await fetch('/api/exercise-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sessionData)}); setSession(null); loadAll(); }
+    } else { await fetch('/api/exercise-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sessionData)}); }
+    onExit(reopenDay?sessionData.date:null);
   }
   async function moveToInactive(bodyPart,exercise) { await fetch('/api/inactive-exercises',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({bodyPart,exercise})}); loadAll(); }
-  async function restoreFromInactive(id) { await fetch('/api/inactive-exercises',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}); loadAll(); }
   async function deleteInactive(id) { await fetch('/api/inactive-exercises',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,permanent:true})}); loadAll(); }
   async function deleteCustomExercise(customId) { await fetch('/api/custom-exercises',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:customId})}); loadAll(); }
 
@@ -784,40 +823,8 @@ function GymLog({ onSessionSaved }) {
   }
 
   if(session){return <SessionLogger session={session} onSave={saveSession} onMoveInactive={moveToInactive} onRenameInactive={renameInactive} onDeleteInactive={deleteInactiveExercise} inactive={inactive} allLogs={logged} customExercises={customExercises} onCustomExerciseAdded={loadAll} />;}
-  return (<div>
-    <div style={{ fontSize:12,color:TH.textMuted,marginBottom:'1rem',fontWeight:500 }}>Workouts waiting to be logged</div>
-    {pending.length===0 && <div style={{ textAlign:'center',padding:'2.5rem',color:TH.textMuted,fontSize:14 }}>No workouts waiting to be logged</div>}
-    {pending.map(w => {
-      const wt = WORKOUT_TYPES.find(x => x.key===w.type);
-      const slot = w.slot||slotForType(w.type);
-      const draft = drafts.find(d => d.date===w.date && (d.sessionSlot||'primary')===slot);
-      return (<div key={`${w.date}-${slot}`} style={{ display:'flex',alignItems:'center',justifyContent:'space-between',padding:'14px 16px',background:TH.card,borderRadius:TH.radiusSm,marginBottom:8,boxShadow:TH.shadowSm,border:`3px solid ${TH.border}`,position:'relative',overflow:'hidden' }}>
-        <div><div style={{ fontSize:13,fontWeight:600,color:TH.text }}>{fmtDate(w.date)}</div>
-          <div style={{ display:'flex',alignItems:'center',gap:6,marginTop:4 }}>
-            {wt?.isSplit ? <SplitIcon size={20} radius={6} /> : <span style={{ background:wt?.color,color:wt?.textColor,border:`2px solid ${TH.border}`,borderRadius:6,fontSize:11,fontWeight:700,padding:'2px 7px' }}>{w.type}</span>}
-            <span style={{ fontSize:12,color:TH.textSec }}>{wt?.label}</span>
-            {draft && <span style={{ fontSize:11,color:TH.cyan,fontWeight:600 }}>● in progress</span>}</div></div>
-        <div style={{ display:'flex',gap:8 }}>
-          <Btn onClick={() => openSession(w)} style={{ padding:'8px 16px',fontSize:13 }}>Record</Btn>
-          <Btn onClick={() => markNoData(w)} variant="secondary" style={{ padding:'8px 14px',fontSize:13 }}>No data</Btn></div>
-      </div>);
-    })}
-    {showInactive && inactiveBodyPart && (<Modal title={`Inactive — ${WORKOUT_TYPES.find(w=>w.key===inactiveBodyPart)?.label}`} onClose={() => setShowInactive(false)}>
-      <div style={{ display:'flex',flexDirection:'column',gap:8 }}>
-        {(inactive[inactiveBodyPart]||[]).length===0 && <div style={{ color:TH.textMuted,fontSize:13 }}>No inactive exercises</div>}
-        {sortInactiveByLastDone(inactive[inactiveBodyPart],logged,inactiveBodyPart).map(ex => {
-          const isCustom = (customExercises[inactiveBodyPart]||[]).some(c => c.exercise===ex.exercise);
-          const customDoc = isCustom ? (customExercises[inactiveBodyPart]||[]).find(c => c.exercise===ex.exercise) : null;
-          return (<div key={ex._id} style={{ display:'flex',alignItems:'center',justifyContent:'space-between',padding:'8px 12px',background:TH.cardAlt,borderRadius:8 }}>
-            <span style={{ fontSize:14,color:TH.text }}>{ex.exercise}</span>
-            <div style={{ display:'flex',gap:8 }}>
-              <Btn onClick={() => {restoreFromInactive(ex._id);setShowInactive(false);}} style={{ padding:'6px 12px',fontSize:12 }}>Add back</Btn>
-              {isCustom && customDoc && <Btn onClick={async () => { await deleteInactive(ex._id); await deleteCustomExercise(customDoc._id); setShowInactive(false); }} variant="danger" style={{ padding:'6px 12px',fontSize:12 }}>Delete</Btn>}
-            </div>
-          </div>);
-        })}
-      </div>
-    </Modal>)}
+  return (<div style={{ textAlign:'center',padding:'2.5rem 1rem',color:TH.textMuted,fontSize:14 }}>
+    {failed ? <><div style={{ marginBottom:14 }}>Couldn't open this workout. Check your connection and try again.</div><Btn onClick={() => onExit()} variant="secondary">Back to calendar</Btn></> : 'Opening workout…'}
   </div>);
 }
 
@@ -951,6 +958,9 @@ function SessionLogger({ session,onSave,onMoveInactive,onRenameInactive,onDelete
   const inactiveList = sortInactiveByLastDone((inactive[session.workoutType]||[]).filter(item => !item.deleted),allLogs,session.workoutType);
 
   return (<div>
+    <div style={{ display:'flex',justifyContent:'space-between',gap:8,marginBottom:'1.25rem' }}>
+      <Btn onClick={() => onSave(getSessionData(),false)} variant="secondary" style={{ padding:'8px 14px',fontSize:13 }}>‹ Calendar</Btn>
+      <Btn onClick={() => onSave(getSessionData(),false,true)} variant="secondary" style={{ padding:'8px 14px',fontSize:13 }}>Day options</Btn></div>
     <div style={{ display:'flex',alignItems:'center',gap:10,marginBottom:'1.25rem' }}>
       {wt?.isSplit ? <SplitIcon size={34} radius={8} /> : <span style={{ background:wt?.color,color:wt?.textColor,border:`2px solid ${TH.border}`,borderRadius:8,fontSize:12,fontWeight:700,padding:'5px 12px' }}>{wt?.emoji||session.workoutType}</span>}
       <div><div style={{ fontWeight:700,fontSize:18,fontFamily:TH.heading,color:TH.text }}>{session.workoutLabel}</div>
@@ -1779,29 +1789,32 @@ function CrossTrainerTab({ logs }) {
 // Rowing tab retired (Nov 2026) — RowingTab component, /api/rowing and /api/rowing-import are kept
 // and all rowing data stays in MongoDB. To bring it back, add {key:'rowing',label:'Rowing'} to GYM_TABS
 // and the matching render line in GymSection.
-const GYM_TABS=[{key:'calendar',label:'Calendar'},{key:'log',label:'Log'},{key:'history',label:'History'},{key:'weight',label:'Weight'},{key:'xtrainer',label:'X Trainer'}];
+const GYM_TABS=[{key:'calendar',label:'Calendar'},{key:'history',label:'History'},{key:'weight',label:'Weight'},{key:'xtrainer',label:'X Trainer'}];
 function GymSection() {
   const now=new Date(); const [tab,setTab]=useState('calendar'); const [year,setYear]=useState(now.getFullYear()); const [month,setMonth]=useState(now.getMonth());
-  const [logs,setLogs]=useState([]);
+  const [logs,setLogs]=useState(null);
+  const [logging,setLogging]=useState(null); // workout being logged: {date,type,slot}
+  const [reopenDay,setReopenDay]=useState(null);
 
   useEffect(()=>{ fetchLogs(); },[]);
-  async function fetchLogs(){ fetch('/api/exercise-log').then(r=>r.json()).then(setLogs); }
+  async function exitLogging(day){ try { await fetchLogs(); } catch(e) {} setReopenDay(day||null); setLogging(null); }
+  async function fetchLogs(){ return fetch('/api/exercise-log').then(r=>r.json()).then(setLogs); }
 
   function prevMonth(){if(month===0){setMonth(11);setYear(y=>y-1);}else setMonth(m=>m-1);}
   function nextMonth(){if(month===11){setMonth(0);setYear(y=>y+1);}else setMonth(m=>m+1);}
   const monthLabel=new Date(year,month).toLocaleString('default',{month:'long',year:'numeric'});
   return (<div>
     <nav aria-label="Gym sections" style={{display:'flex',gap:4,marginBottom:'1.5rem',background:TH.card,borderRadius:TH.radiusSm,padding:5,border:`3px solid ${TH.border}`,boxShadow:TH.shadowSm}}>
-      {GYM_TABS.map(t=>(<button key={t.key} onClick={()=>{setTab(t.key);fetchLogs();}} style={{flex:1,minWidth:0,padding:'10px 0',background:tab===t.key?TH.pink:'transparent',border:tab===t.key?`2px solid ${TH.border}`:'2px solid transparent',borderRadius:9,color:TH.text,fontWeight:tab===t.key?700:600,fontSize:13,cursor:'pointer',fontFamily:'inherit',whiteSpace:'nowrap'}}>{t.label}</button>))}</nav>
-    {(tab==='calendar'||tab==='weight')&&(<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'1.25rem'}}>
+      {GYM_TABS.map(t=>(<button key={t.key} onClick={()=>{setTab(t.key);setLogging(null);setReopenDay(null);fetchLogs();}} style={{flex:1,minWidth:0,padding:'10px 0',background:tab===t.key?TH.pink:'transparent',border:tab===t.key?`2px solid ${TH.border}`:'2px solid transparent',borderRadius:9,color:TH.text,fontWeight:tab===t.key?700:600,fontSize:13,cursor:'pointer',fontFamily:'inherit',whiteSpace:'nowrap'}}>{t.label}</button>))}</nav>
+    {((tab==='calendar'&&!logging)||tab==='weight')&&(<div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'1.25rem'}}>
       <button onClick={prevMonth} style={{background:TH.card,border:`2px solid ${TH.border}`,borderRadius:10,padding:'8px 16px',fontSize:18,fontWeight:700,color:TH.text,cursor:'pointer',boxShadow:TH.shadowXs}}>&#8249;</button>
       <span style={{fontWeight:700,fontSize:20,fontFamily:TH.heading,color:TH.text}}>{monthLabel}</span>
       <button onClick={nextMonth} style={{background:TH.card,border:`2px solid ${TH.border}`,borderRadius:10,padding:'8px 16px',fontSize:18,fontWeight:700,color:TH.text,cursor:'pointer',boxShadow:TH.shadowXs}}>&#8250;</button></div>)}
-    {tab==='calendar'&&<GymCalendar year={year} month={month} externalLogs={logs} onLogsChanged={fetchLogs} />}
-    {tab==='log'&&<GymLog onSessionSaved={fetchLogs} />}
+    {tab==='calendar'&&!logging&&<GymCalendar year={year} month={month} externalLogs={logs} onLogsChanged={fetchLogs} onStartWorkout={setLogging} initialDay={reopenDay} />}
+    {tab==='calendar'&&logging&&<GymLog workout={logging} onExit={exitLogging} />}
     {tab==='history'&&<ExerciseHistory />}
     {tab==='weight'&&<WeightTab year={year} month={month} />}
-    {tab==='xtrainer'&&<CrossTrainerTab logs={logs} />}
+    {tab==='xtrainer'&&<CrossTrainerTab logs={logs||[]} />}
   </div>);
 }
 

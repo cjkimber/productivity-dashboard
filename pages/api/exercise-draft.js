@@ -1,5 +1,14 @@
 import clientPromise from '../../lib/mongodb';
 
+// One draft per date AND slot, so an unfinished weights session and an
+// unfinished cardio session on the same day don't overwrite each other.
+// Drafts saved without a slot count as primary.
+function draftFilter(date, slot) {
+  return slot === 'primary'
+    ? { date, $or: [{ sessionSlot: 'primary' }, { sessionSlot: { $exists: false } }] }
+    : { date, sessionSlot: slot };
+}
+
 export default async function handler(req, res) {
   const client = await clientPromise;
   const db = client.db('productivity');
@@ -12,14 +21,15 @@ export default async function handler(req, res) {
 
   if (req.method === 'POST') {
     const body = req.body;
-    await collection.deleteOne({ date: body.date });
-    await collection.insertOne({ ...body, savedAt: new Date().toISOString() });
+    const sessionSlot = body.sessionSlot || 'primary';
+    await collection.deleteMany(draftFilter(body.date, sessionSlot));
+    await collection.insertOne({ ...body, sessionSlot, savedAt: new Date().toISOString() });
     return res.status(201).json(body);
   }
 
   if (req.method === 'DELETE') {
-    const { date } = req.body;
-    await collection.deleteOne({ date });
+    const { date, sessionSlot } = req.body;
+    await collection.deleteMany(draftFilter(date, sessionSlot || 'primary'));
     return res.status(200).json({ deleted: true });
   }
 
