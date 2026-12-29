@@ -1708,7 +1708,7 @@ function CrossTrainerTab({ logs }) {
   const best = inDur.length ? Math.max(...inDur.map(s=>s.cals)) : null;
   const avg = inDur.length ? Math.round(inDur.reduce((t,s)=>t+s.cals,0)/inDur.length) : null;
   const yMin = inDur.length>=2 ? Math.max(0, Math.floor((Math.min(...inDur.map(s=>s.cals))*0.85)/10)*10) : 0;
-  const listDesc = [...xtSessions].sort((a,b)=>b.date.localeCompare(a.date));
+  const listDesc = [...inDur].sort((a,b)=>b.date.localeCompare(a.date));
   const durLabel = `${duration} min`;
   const bestByDur = {};
   XT_DURATIONS.forEach(d => { const s = xtSessions.filter(x => x.mins===d.key); bestByDur[d.key] = s.length ? Math.max(...s.map(x=>x.cals)) : null; });
@@ -1746,7 +1746,7 @@ function CrossTrainerTab({ logs }) {
     {inDur.length===1 && (<div style={{textAlign:'center',padding:'0.5rem 0 1rem',color:TH.textMuted,fontSize:12}}>Log one more {durLabel} session to see the trend</div>)}
     {inDur.length===0 && (<div style={{textAlign:'center',padding:'1.5rem 0',color:TH.textMuted,fontSize:13}}>No {durLabel} cross trainer sessions logged yet</div>)}
 
-    {listDesc.length>0 && (<div style={{fontSize:12,color:TH.textMuted,margin:'0.5rem 0 8px',fontWeight:500}}>All cross trainer sessions</div>)}
+    {listDesc.length>0 && (<div style={{fontSize:12,color:TH.textMuted,margin:'0.5rem 0 8px',fontWeight:500}}>All {durLabel} cross trainer sessions</div>)}
     {listDesc.map(s=>(<div key={s._id||`${s.date}-${s.sessionSlot}`} style={{padding:'10px 14px',background:TH.card,borderRadius:TH.radiusSm,marginBottom:8,border:`3px solid ${TH.border}`,display:'flex',justifyContent:'space-between',alignItems:'center',gap:10}}>
       <div style={{fontSize:13,color:TH.textSec}}>{fmtRowDate(s.date)}{s.am && <span style={{marginLeft:6}}>🏅</span>}</div>
       <div style={{display:'flex',gap:6}}>
@@ -1754,7 +1754,7 @@ function CrossTrainerTab({ logs }) {
         <span style={{background:XT_COLOR,border:`2px solid ${TH.border}`,borderRadius:6,padding:'4px 10px',fontSize:13,color:TH.text,fontWeight:600}}>{Math.round(s.cals)} kcal</span>
       </div>
     </div>))}
-    {listDesc.length===0 && <div style={{textAlign:'center',padding:'1rem',color:TH.textMuted,fontSize:12}}>Log an X Trainer session from the Calendar to start tracking calories</div>}
+    {xtSessions.length===0 && <div style={{textAlign:'center',padding:'1rem',color:TH.textMuted,fontSize:12}}>Log an X Trainer session from the Calendar to start tracking calories</div>}
 
     {chartExpanded && (<div style={{position:'fixed',inset:0,background:TH.bg,zIndex:1100,display:'flex',flexDirection:'column',padding:'1.25rem'}}>
       <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:16}}>
