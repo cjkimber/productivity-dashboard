@@ -1709,6 +1709,9 @@ function CrossTrainerTab({ logs }) {
   const avg = inDur.length ? Math.round(inDur.reduce((t,s)=>t+s.cals,0)/inDur.length) : null;
   const yMin = inDur.length>=2 ? Math.max(0, Math.floor((Math.min(...inDur.map(s=>s.cals))*0.85)/10)*10) : 0;
   const listDesc = [...inDur].sort((a,b)=>b.date.localeCompare(a.date));
+  // Medals for the top three calorie scores at this duration. Equal scores share a medal.
+  const topScores = [...new Set(inDur.map(s=>Math.round(s.cals)))].sort((a,b)=>b-a).slice(0,3);
+  const medalFor = cals => ['🥇','🥈','🥉'][topScores.indexOf(Math.round(cals))] || null;
   const durLabel = `${duration} min`;
   const bestByDur = {};
   XT_DURATIONS.forEach(d => { const s = xtSessions.filter(x => x.mins===d.key); bestByDur[d.key] = s.length ? Math.max(...s.map(x=>x.cals)) : null; });
@@ -1749,7 +1752,8 @@ function CrossTrainerTab({ logs }) {
     {listDesc.length>0 && (<div style={{fontSize:12,color:TH.textMuted,margin:'0.5rem 0 8px',fontWeight:500}}>All {durLabel} cross trainer sessions</div>)}
     {listDesc.map(s=>(<div key={s._id||`${s.date}-${s.sessionSlot}`} style={{padding:'10px 14px',background:TH.card,borderRadius:TH.radiusSm,marginBottom:8,border:`3px solid ${TH.border}`,display:'flex',justifyContent:'space-between',alignItems:'center',gap:10}}>
       <div style={{fontSize:13,color:TH.textSec}}>{fmtRowDate(s.date)}{s.am && <span style={{marginLeft:6}}>🏅</span>}</div>
-      <div style={{display:'flex',gap:6}}>
+      <div style={{display:'flex',gap:6,alignItems:'center'}}>
+        {medalFor(s.cals) && <span style={{fontSize:20,lineHeight:1}}>{medalFor(s.cals)}</span>}
         {!isNaN(s.mins) && <span style={{background:TH.cardAlt,border:`2px solid ${TH.border}`,borderRadius:6,padding:'4px 10px',fontSize:13,color:TH.textSec}}>{s.mins} min</span>}
         <span style={{background:XT_COLOR,border:`2px solid ${TH.border}`,borderRadius:6,padding:'4px 10px',fontSize:13,color:TH.text,fontWeight:600}}>{Math.round(s.cals)} kcal</span>
       </div>
