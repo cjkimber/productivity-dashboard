@@ -46,7 +46,7 @@ const WORKOUT_TYPES = [
   { key:'B',label:'Back & Biceps',color:'#FFB069',textColor:'#111111' },
   { key:'C',label:'Chest & Triceps',color:'#FFF296',textColor:'#111111' },
   { key:'D',label:'Delts',color:'#85D2FF',textColor:'#111111' },
-  { key:'R',label:'Rowing',color:'#9EF0DE',textColor:'#111111' },
+  { key:'R',label:'Rowing',color:'#FF9BE3',textColor:'#111111' },
   { key:'KB',label:'KB',color:'#9884E8',textColor:'#111111' },
   { key:'XT',label:'X Trainer',color:'#4ADE80',textColor:'#111111' },
   { key:'INJ',label:'Injured',color:'#D9D3E8',textColor:'#111111',emoji:'🤕' },
@@ -149,7 +149,7 @@ function Btn({ onClick,children,variant='primary',style={} }) {
 function SplitIcon({ size=30,radius=8 }) {
   return (<span style={{ display:'inline-block',width:size,height:size,borderRadius:radius,overflow:'hidden',position:'relative',flexShrink:0,verticalAlign:'middle',border:`2px solid ${TH.border}`,boxSizing:'border-box' }}>
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position:'absolute',inset:0,width:'100%',height:'100%' }}>
-      <polygon points="0,0 100,0 0,100" fill="#9884E8" /><polygon points="100,0 100,100 0,100" fill="#9EF0DE" /></svg></span>);
+      <polygon points="0,0 100,0 0,100" fill="#9884E8" /><polygon points="100,0 100,100 0,100" fill="#FF9BE3" /></svg></span>);
 }
 
 const inputStyle = {
