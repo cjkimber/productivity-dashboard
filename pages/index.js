@@ -1806,6 +1806,36 @@ function WorkoutCount() {
   </div>);
 }
 
+// ─── STATS: MONTHLY WORKOUTS ────────────────────────────────────────────────
+// Workouts per month, best month first (equal months: earliest first). Both halves of a double day count.
+// Injured days and future dates aren't workouts done.
+const FIRST_WORKOUT_MONTH = '2026-05';
+function rankMonths(workouts,today) {
+  const counts = {};
+  workouts.forEach(e => {
+    const m = (e.date||'').slice(0,7);
+    if (e.type==='INJ' || e.date>today || m<FIRST_WORKOUT_MONTH) return;
+    counts[m] = (counts[m]||0)+1;
+  });
+  return Object.entries(counts).map(([month,count]) => ({month,count})).sort((a,b) => b.count-a.count || a.month.localeCompare(b.month));
+}
+function MonthlyWorkouts() {
+  const [workouts,setWorkouts] = useState(null); const [error,setError] = useState(false);
+  useEffect(() => { apiCall('/api/workouts').then(setWorkouts).catch(() => setError(true)); }, []);
+  if (error) return <StatsMessage>Couldn't load your workouts. Check your connection and try again.</StatsMessage>;
+  if (!workouts) return <StatsMessage>Loading…</StatsMessage>;
+  const today = todayStr(); const months = rankMonths(workouts,today);
+  if (months.length===0) return <StatsMessage>No data yet</StatsMessage>;
+  return (<div>
+    {months.map((m,i) => { const [y,mo] = m.month.split('-').map(Number); const isNow = m.month===today.slice(0,7);
+      return (<div key={m.month} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',marginBottom:8,background:isNow?TH.yellow:TH.card,border:`2px solid ${TH.border}`,borderRadius:TH.radiusSm}}>
+        <span style={{width:24,fontSize:14,fontWeight:700,color:TH.text,flexShrink:0}}>{i+1}</span>
+        <span style={{flex:1,fontSize:14,fontWeight:500,color:TH.text}}>{new Date(y,mo-1).toLocaleString('en-GB',{month:'long',year:'numeric'})}{isNow && <span style={{display:'block',fontSize:11,color:TH.textSec}}>This month</span>}</span>
+        <span style={{fontSize:14,fontWeight:700,color:TH.text}}>{m.count} workout{m.count===1?'':'s'}</span>
+      </div>); })}
+  </div>);
+}
+
 // ─── STATS: SHARED HELPERS ──────────────────────────────────────────────────
 async function apiCall(url,method='GET',body) {
   const res = await fetch(url, body ? { method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body) } : { method });
@@ -1989,6 +2019,7 @@ const STATS_PAGES = [
   { key:'stretching',label:'Stretching',color:TH.blue,monthly:true },
   { key:'footwork',label:'Footwork',color:TH.success,monthly:true },
   { key:'count',label:'Workout count',color:'#FFB069',monthly:false },
+  { key:'months',label:'Monthly workouts',color:'#9884E8',monthly:false },
 ];
 function StatsMenu({ onOpen }) {
   const timing = !!readStretchTimer();
@@ -2033,6 +2064,7 @@ function GymSection() {
     {statsPage&&statsKey==='stretching'&&<StretchingTab year={year} month={month} />}
     {statsPage&&statsKey==='footwork'&&<FootworkTab year={year} month={month} />}
     {statsPage&&statsKey==='count'&&<WorkoutCount />}
+    {statsPage&&statsKey==='months'&&<MonthlyWorkouts />}
     {tab==='xtrainer'&&<CrossTrainerTab logs={logs||[]} />}
   </div>);
 }
