@@ -1709,10 +1709,10 @@ function CrossTrainerTab({ logs }) {
   const avg = inDur.length ? Math.round(inDur.reduce((t,s)=>t+s.cals,0)/inDur.length) : null;
   const yMin = inDur.length>=2 ? Math.max(0, Math.floor((Math.min(...inDur.map(s=>s.cals))*0.85)/10)*10) : 0;
   const listDesc = [...inDur].sort((a,b)=>b.date.localeCompare(a.date));
-  // Medals for the top three calorie scores at this duration. Only the first session to reach a score earns it (inDur is oldest first).
-  const topScores = [...new Set(inDur.map(s=>Math.round(s.cals)))].sort((a,b)=>b-a).slice(0,3);
+  // Medals for the top three calorie scores at this duration, then number emojis for 4th to 10th. Only the first session to reach a score earns it (inDur is oldest first).
+  const topScores = [...new Set(inDur.map(s=>Math.round(s.cals)))].sort((a,b)=>b-a).slice(0,10);
   const medalWinners = topScores.map(c => inDur.find(s=>Math.round(s.cals)===c));
-  const medalFor = s => ['🥇','🥈','🥉'][medalWinners.indexOf(s)] || null;
+  const medalFor = s => ['🥇','🥈','🥉','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣','9️⃣','🔟'][medalWinners.indexOf(s)] || null;
   const durLabel = `${duration} min`;
   const bestByDur = {};
   XT_DURATIONS.forEach(d => { const s = xtSessions.filter(x => x.mins===d.key); bestByDur[d.key] = s.length ? Math.max(...s.map(x=>x.cals)) : null; });
