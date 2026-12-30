@@ -1810,28 +1810,35 @@ function WorkoutCount() {
 // Workouts per month, best month first (equal months: earliest first). Both halves of a double day count.
 // Injured days and future dates aren't workouts done.
 const FIRST_WORKOUT_MONTH = '2026-05';
-function rankMonths(workouts,today) {
+const MONTH_FILTERS = [{key:'all',label:'All'},{key:'weights',label:'Weights'},{key:'cv',label:'CV'}]; // CV = CARDIO_KEYS, weights = everything else
+function rankMonths(workouts,today,filter='all') {
   const counts = {};
   workouts.forEach(e => {
     const m = (e.date||'').slice(0,7);
     if (e.type==='INJ' || e.date>today || m<FIRST_WORKOUT_MONTH) return;
+    if (filter!=='all' && CARDIO_KEYS.includes(e.type)!==(filter==='cv')) return;
     counts[m] = (counts[m]||0)+1;
   });
   return Object.entries(counts).map(([month,count]) => ({month,count})).sort((a,b) => b.count-a.count || a.month.localeCompare(b.month));
 }
 function MonthlyWorkouts() {
+  const [filter,setFilter] = useState('all');
   const [workouts,setWorkouts] = useState(null); const [error,setError] = useState(false);
   useEffect(() => { apiCall('/api/workouts').then(setWorkouts).catch(() => setError(true)); }, []);
   if (error) return <StatsMessage>Couldn't load your workouts. Check your connection and try again.</StatsMessage>;
   if (!workouts) return <StatsMessage>Loading…</StatsMessage>;
-  const today = todayStr(); const months = rankMonths(workouts,today);
-  if (months.length===0) return <StatsMessage>No data yet</StatsMessage>;
+  const today = todayStr(); const months = rankMonths(workouts,today,filter);
+  const noun = filter==='weights' ? 'weights session' : filter==='cv' ? 'CV session' : 'workout';
   return (<div>
+    <div style={{display:'flex',gap:8,marginBottom:'1.25rem'}}>
+      {MONTH_FILTERS.map(f=>(<button key={f.key} onClick={()=>setFilter(f.key)} aria-pressed={filter===f.key} style={{flex:1,padding:'10px 0',borderRadius:8,border:`2px solid ${TH.border}`,background:filter===f.key?TH.text:TH.card,color:filter===f.key?'#fff':TH.text,fontSize:13,fontWeight:600,cursor:'pointer',fontFamily:'inherit'}}>{f.label}</button>))}
+    </div>
+    {months.length===0 && <StatsMessage>No data yet</StatsMessage>}
     {months.map((m,i) => { const [y,mo] = m.month.split('-').map(Number); const isNow = m.month===today.slice(0,7);
       return (<div key={m.month} style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',marginBottom:8,background:isNow?TH.yellow:TH.card,border:`2px solid ${TH.border}`,borderRadius:TH.radiusSm}}>
         <span style={{width:24,fontSize:14,fontWeight:700,color:TH.text,flexShrink:0}}>{i+1}</span>
         <span style={{flex:1,fontSize:14,fontWeight:500,color:TH.text}}>{new Date(y,mo-1).toLocaleString('en-GB',{month:'long',year:'numeric'})}{isNow && <span style={{display:'block',fontSize:11,color:TH.textSec}}>This month</span>}</span>
-        <span style={{fontSize:14,fontWeight:700,color:TH.text}}>{m.count} workout{m.count===1?'':'s'}</span>
+        <span style={{fontSize:14,fontWeight:700,color:TH.text}}>{m.count} {noun}{m.count===1?'':'s'}</span>
       </div>); })}
   </div>);
 }
