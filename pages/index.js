@@ -1697,6 +1697,7 @@ function XTPaceCalculator({ bestByDur, initialDuration, onClose }) {
 }
 
 function CrossTrainerTab({ logs }) {
+  const [sortByBest,setSortByBest] = useState(false);
   const [duration,setDuration] = useState(30);
   const [chartExpanded,setChartExpanded] = useState(false);
   const [calcOpen,setCalcOpen] = useState(false);
@@ -1708,7 +1709,8 @@ function CrossTrainerTab({ logs }) {
   const best = inDur.length ? Math.max(...inDur.map(s=>s.cals)) : null;
   const avg = inDur.length ? Math.round(inDur.reduce((t,s)=>t+s.cals,0)/inDur.length) : null;
   const yMin = inDur.length>=2 ? Math.max(0, Math.floor((Math.min(...inDur.map(s=>s.cals))*0.85)/10)*10) : 0;
-  const listDesc = [...inDur].sort((a,b)=>b.date.localeCompare(a.date));
+  // Newest first, or best calories first when Sort is on (equal scores: earliest first, so the medal holder leads).
+  const listDesc = [...inDur].sort((a,b)=> sortByBest ? (Math.round(b.cals)-Math.round(a.cals) || a.date.localeCompare(b.date)) : b.date.localeCompare(a.date));
   // Medals for the top three calorie scores at this duration, then number emojis for 4th to 10th. Only the first session to reach a score earns it (inDur is oldest first).
   const topScores = [...new Set(inDur.map(s=>Math.round(s.cals)))].sort((a,b)=>b-a).slice(0,10);
   const medalWinners = topScores.map(c => inDur.find(s=>Math.round(s.cals)===c));
@@ -1750,7 +1752,10 @@ function CrossTrainerTab({ logs }) {
     {inDur.length===1 && (<div style={{textAlign:'center',padding:'0.5rem 0 1rem',color:TH.textMuted,fontSize:12}}>Log one more {durLabel} session to see the trend</div>)}
     {inDur.length===0 && (<div style={{textAlign:'center',padding:'1.5rem 0',color:TH.textMuted,fontSize:13}}>No {durLabel} cross trainer sessions logged yet</div>)}
 
-    {listDesc.length>0 && (<div style={{fontSize:12,color:TH.textMuted,margin:'0.5rem 0 8px',fontWeight:500}}>All {durLabel} cross trainer sessions</div>)}
+    {listDesc.length>0 && (<div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:10,margin:'0.5rem 0 8px'}}>
+      <span style={{fontSize:12,color:TH.textMuted,fontWeight:500}}>All {durLabel} cross trainer sessions</span>
+      <button onClick={()=>setSortByBest(v=>!v)} aria-pressed={sortByBest} style={{padding:'6px 12px',borderRadius:8,border:`2px solid ${TH.border}`,background:sortByBest?TH.text:TH.card,color:sortByBest?'#fff':TH.text,fontSize:12,fontWeight:600,cursor:'pointer',fontFamily:'inherit',flexShrink:0}}>Sort</button>
+    </div>)}
     {listDesc.map(s=>(<div key={s._id||`${s.date}-${s.sessionSlot}`} style={{padding:'10px 14px',background:TH.card,borderRadius:TH.radiusSm,marginBottom:8,border:`3px solid ${TH.border}`,display:'flex',justifyContent:'space-between',alignItems:'center',gap:10}}>
       <div style={{fontSize:13,color:TH.textSec}}>{fmtRowDate(s.date)}</div>
       <div style={{display:'flex',gap:6,alignItems:'center'}}>
