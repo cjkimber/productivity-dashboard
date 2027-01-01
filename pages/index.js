@@ -1164,6 +1164,8 @@ const WEIGHT_PERIODS = [
   { key:'year',label:'This year',title:'this year' },
   { key:'all',label:'All',title:'all time' },
 ];
+// "This year" runs from 1 January unless a year has its own start date here.
+const YEAR_STARTS = { 2027:'2026-12-27' };
 function monthsBefore(dateStr,n) { const [y,m,d]=dateStr.split('-').map(Number); const last=new Date(y,m-n,0); return toDateStr(last.getFullYear(),last.getMonth(),Math.min(d,last.getDate())); }
 // Year, month or day labels, depending on how long the period is.
 function weightTicks(min,max) {
@@ -1188,7 +1190,7 @@ function WeightHistoryChart({ refreshKey }) {
   const first=everything[0].date; const newest=everything[everything.length-1]; const end=newest.date>today?newest.date:today;
   function rangeFor(key){
     if(key==='custom')return[from||first,to||end];
-    if(key==='year')return[`${now.getFullYear()}-01-01`,today];
+    if(key==='year')return[YEAR_STARTS[now.getFullYear()]||`${now.getFullYear()}-01-01`,today];
     const p=WEIGHT_PERIODS.find(w=>w.key===key); return p.months?[monthsBefore(today,p.months),today]:[first,end];
   }
   const [start,stop]=rangeFor(period); const backwards=start>stop;
